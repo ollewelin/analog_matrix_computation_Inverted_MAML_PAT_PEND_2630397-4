@@ -214,9 +214,13 @@ def build_pdf(fac):
         ]))
         return t
 
-    def add_img(path, w_mm, h_mm, caption):
+    def add_img(path, max_w_mm, max_h_mm, caption):
         if os.path.exists(path):
-            story.append(Image(path, width=w_mm * mm, height=h_mm * mm))
+            from PIL import Image as PILImage
+            with PILImage.open(path) as im:
+                iw, ih = im.size
+            scale = min((max_w_mm * mm) / iw, (max_h_mm * mm) / ih)
+            story.append(Image(path, width=iw * scale, height=ih * scale))
             story.append(Paragraph(caption, cap_st))
 
     doc = SimpleDocTemplate(OUT_PDF, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=13 * mm, bottomMargin=13 * mm,
@@ -309,13 +313,15 @@ def build_pdf(fac):
     add_img(os.path.join(FIG_DIR, f"{PREFIX}_w3_lsb_by_col.png"), 178, 92, "Figure 6: Matrix 3 LSB Weights by Column (Col 0–5, R0–R7, showing frozen ±40 LSB staircase).")
 
     story.append(PageBreak())
-    add_img(os.path.join(FIG_DIR, "fig_card2_pcb_thermal_heaters.jpg"), 145, 92, "Figure 7: Physical Card 2 Dual-FPGA PCB with 4x On-Board Thermal Stress Heaters.")
+    add_img(os.path.join(FIG_DIR, "fig_card2_pcb_thermal_heaters.jpg"), 170, 195, "Figure 7: Physical Card 2 Dual-FPGA PCB with 4x On-Board Thermal Stress Heaters.")
+
+    story.append(PageBreak())
     story.append(Paragraph("4. Solid-State Physics: The 2-Layer Triad Network & Forward Hadamard Propagation (FHP)", h2_st))
     story.append(Paragraph(
         "The Inverted MAML silicon architecture implements a 2-Layer Analog Triad (M(33) frozen payload + M(3)/M(8) compensation matrices) in Dual-2T1C differential MOSFET cells. "
         "Forward Hadamard Propagation (FHP) injects orthogonal Walsh-Hadamard perturbations directly onto the analog crosspoints during integration and demodulates exact hardware gradients at ADC_45.", body_st))
-    add_img(os.path.join(FIG_DIR, "fig_patent_fig1_architecture.jpg"), 145, 76, "Figure 8: Patent SE 2630397-4 Fig. 1 — Inverted MAML Analog Matrix Architecture.")
-    add_img(os.path.join(FIG_DIR, "fig_patent_fig8_fhp_circuit.jpg"), 145, 76, "Figure 9: Patent SE 2630397-4 Fig. 8 — Forward Hadamard Propagation (FHP) Circuit.")
+    add_img(os.path.join(FIG_DIR, "fig_patent_fig1_architecture.jpg"), 172, 102, "Figure 8: Patent SE 2630397-4 Fig. 1 — Inverted MAML Analog Matrix Architecture.")
+    add_img(os.path.join(FIG_DIR, "fig_patent_fig8_fhp_circuit.jpg"), 172, 102, "Figure 9: Patent SE 2630397-4 Fig. 8 — Forward Hadamard Propagation (FHP) Circuit.")
     story.append(Paragraph("<i>INVERTED MAML ANALOG MATRIX — PATENT PENDING SE 2630397-4 | Open-Source Hardware License: SHL-2.1</i>", cap_st))
 
     doc.build(story)
