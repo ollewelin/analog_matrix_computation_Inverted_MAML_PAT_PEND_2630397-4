@@ -356,6 +356,7 @@ Working with analog computing is an act of balancing physics and precision. Very
       --stage1-phases 6 --stage1-duty-pct 60 \
       --stage2-phases 6 --stage2-duty-pct 60 \
       --cooldown-sec 180 --k-batch 1 --lr 0.055 --l2-reg 1920 --momentum 0.90 --clamp 90 \
+      --load-dc-calib "" \
       --staircase-json FPGA_code/config/w3_staircase_pattern.json \
       --save-dc-calib FPGA_code/config/card2_manual_dc_cal.json \
       --out-json FPGA_code/logs/bit_slicing/card2_manual_r20.json
