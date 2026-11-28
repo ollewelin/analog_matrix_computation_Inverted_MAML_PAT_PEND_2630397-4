@@ -349,6 +349,17 @@ Working with analog computing is an act of balancing physics and precision. Very
   - ![Card 2 1k/1k R20 All 180 Weights Trajectory](FPGA_code/docs/figures/fig_card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_r20_lr0p055_l2_1920_mom0p90_cl90_w8_w3_all_weights.png)
   - *Figures: Card 2 (`1k / 1k`, `60%` PWM `120s ON / 30s OFF`) `R20` (`LR=0.055, L2=1920, Mom=0.90, Clamp=±90 LSB`) performance timeline (`+0.97 b` lift, `1.54×` loss cut, score `+3.093`) and full 180-weight (`84 W(8) + 96 W(3)`) trajectory.*
   - **Comprehensive & Run Reports:** [📄 `INVERTED_MAML_CARD2_1K1K_BIT_SLICING_THERMAL_STRESS_FHP_COMPREHENSIVE_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD2_1K1K_BIT_SLICING_THERMAL_STRESS_FHP_COMPREHENSIVE_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD2_1K1K_BIT_SLICING_THERMAL_STRESS_FHP_COMPREHENSIVE_REPORT.md)) | [`R20` Single-Run Report](FPGA_code/docs/INVERTED_MAML_CARD2_1K1K_60PCT_4XON_EXTHAD_FIXED_BIAS_REF_R20_THERMAL_SLICING_REPORT.pdf) | [`3/6` Bias + Fixed Ref Report](FPGA_code/docs/INVERTED_MAML_CARD2_1K1K_60PCT_4XON_EXTHAD_3OF6BIAS_FIXEDREF_R20_THERMAL_SLICING_REPORT.pdf)
+  - **How to Run the Latest Card 2 (`1k / 1k`) `R20` Package on Live Silicon (Fresh Cold DC Calibration):**
+    ```bash
+    /home/olle/anaconda3/bin/python FPGA_code/scripts/run_card1_extended_thermal_sweep.py \
+      --cold-duration-sec 30 --on-duration-sec 120 --off-duration-sec 30 \
+      --stage1-phases 6 --stage1-duty-pct 60 \
+      --stage2-phases 6 --stage2-duty-pct 60 \
+      --cooldown-sec 180 --k-batch 1 --lr 0.055 --l2-reg 1920 --momentum 0.90 --clamp 90 \
+      --staircase-json FPGA_code/config/w3_staircase_pattern.json \
+      --save-dc-calib FPGA_code/config/card2_manual_dc_cal.json \
+      --out-json FPGA_code/logs/bit_slicing/card2_manual_r20.json
+    ```
 
 ---
 
