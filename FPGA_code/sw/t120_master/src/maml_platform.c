@@ -1941,9 +1941,11 @@ static void maml_execute_step(void) {
 }
 
 /* Separate split-L2 scale factors in Q8 (256 = 1.0x):
- * 1.0x L2 on M(3) (256) and 1.0x L2 on M(8) (256). */
-static uint16_t g_reg_m3_scale_q8 = 256u;
-static uint16_t g_reg_m8_scale_q8 = 256u;
+ * 1.0x L2 on M(3) data rows (256), 1.0x L2 on M(8) data rows (256),
+ * and 5.0x L2 on Bias/Reference rows (r >= 6) toward baseline (1280). */
+static uint16_t g_reg_m3_scale_q8   = 256u;
+static uint16_t g_reg_m8_scale_q8   = 256u;
+static uint16_t g_reg_bias_scale_q8 = 1280u;
 
 /* Momentum + back-calculation anti-windup step helper: integrates L2 decay smoothly inside
  * velocity and projects velocity to the actually realized step when hitting ±lim_q14 rails. */
@@ -2074,27 +2076,31 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
         if (m3_lim_lsb < 15) m3_lim_lsb = 15;
         int32_t lim_m3_q14 = (m3_lim_lsb << 7);
         int32_t lim_m8_q14 = ((int32_t)g_w_comp_clamp << 7);
-        uint32_t reg_m3_q16 = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m3_scale_q8) >> 8;
-        uint32_t reg_m8_q16 = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m8_scale_q8) >> 8;
-        if (reg_m3_q16 > 32768u) reg_m3_q16 = 32768u;
-        if (reg_m8_q16 > 32768u) reg_m8_q16 = 32768u;
+        uint32_t reg_m3_q16   = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m3_scale_q8) >> 8;
+        uint32_t reg_m8_q16   = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m8_scale_q8) >> 8;
+        uint32_t reg_bias_q16 = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_bias_scale_q8) >> 8;
+        if (reg_m3_q16 > 32768u)   reg_m3_q16   = 32768u;
+        if (reg_m8_q16 > 32768u)   reg_m8_q16   = 32768u;
+        if (reg_bias_q16 > 32768u) reg_bias_q16 = 32768u;
         if (valid_samples > 0u) {
             for (int r = 0; r < 8; r++) {
-                int32_t lim_m3 = (r < 6) ? lim_m3_q14 : lim_m8_q14;
+                int32_t  lim_m3 = (r < 6) ? lim_m3_q14 : lim_m8_q14;
+                uint16_t reg_r  = (uint16_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     int16_t g_avg = sat_q14(batch_acc_m3[r][c] / (int32_t)valid_samples);
                     g_w_m3_q14[r][c] = maml_momentum_step_antiwindup(
                         g_w_m3_q14[r][c], (int16_t)maml_wnull_m3_q14(r, c), g_avg,
-                        &g_vel_m3_q14[r][c], lim_m3, (uint16_t)reg_m3_q16);
+                        &g_vel_m3_q14[r][c], lim_m3, reg_r);
                     g_w0_m3_q14[r][c] = g_w_m3_q14[r][c];
                 }
             }
             for (int r = 0; r < 7; r++) {
+                uint16_t reg_r = (uint16_t)((r < 6) ? reg_m8_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     int16_t g_avg = sat_q14(batch_acc_m8[r][c] / (int32_t)valid_samples);
                     g_w_m8_q14[r][c] = maml_momentum_step_antiwindup(
                         g_w_m8_q14[r][c], (int16_t)maml_wnull_m8_q14(r, c), g_avg,
-                        &g_vel_m8_q14[r][c], lim_m8_q14, (uint16_t)reg_m8_q16);
+                        &g_vel_m8_q14[r][c], lim_m8_q14, reg_r);
                     g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
                 }
             }
@@ -2102,20 +2108,22 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
             /* Clip-recovery: all samples clipped against thr45/thr49.
              * Halve momentum velocity and pull weights toward W_null via L2 decay. */
             for (int r = 0; r < 8; r++) {
+                int32_t reg_r = (int32_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     g_vel_m3_q14[r][c] /= 2;
                     int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - maml_wnull_m3_q14(r, c)) *
-                                               (int32_t)reg_m3_q16, 16);
+                                               reg_r, 16);
                     int32_t w_next = (int32_t)g_w_m3_q14[r][c] - decay;
                     g_w_m3_q14[r][c] = (r < 6) ? sat_comp_m3_q14(w_next) : sat_comp_w_q14(w_next);
                     g_w0_m3_q14[r][c] = g_w_m3_q14[r][c];
                 }
             }
             for (int r = 0; r < 7; r++) {
+                int32_t reg_r = (int32_t)((r < 6) ? reg_m8_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     g_vel_m8_q14[r][c] /= 2;
                     int32_t decay = rshift_rne(((int32_t)g_w_m8_q14[r][c] - maml_wnull_m8_q14(r, c)) *
-                                               (int32_t)reg_m8_q16, 16);
+                                               reg_r, 16);
                     g_w_m8_q14[r][c] = sat_comp_w_q14((int32_t)g_w_m8_q14[r][c] - decay);
                     g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
                 }
@@ -2125,23 +2133,27 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
         memset(g_vel_m3_q14, 0, sizeof(g_vel_m3_q14));
         memset(g_vel_m8_q14, 0, sizeof(g_vel_m8_q14));
         if (g_reg_lambda_q16 > 0u) {
-            uint32_t reg_m3_q16 = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m3_scale_q8) >> 8;
-            uint32_t reg_m8_q16 = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m8_scale_q8) >> 8;
-            if (reg_m3_q16 > 32768u) reg_m3_q16 = 32768u;
-            if (reg_m8_q16 > 32768u) reg_m8_q16 = 32768u;
+            uint32_t reg_m3_q16   = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m3_scale_q8) >> 8;
+            uint32_t reg_m8_q16   = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_m8_scale_q8) >> 8;
+            uint32_t reg_bias_q16 = ((uint32_t)g_reg_lambda_q16 * (uint32_t)g_reg_bias_scale_q8) >> 8;
+            if (reg_m3_q16 > 32768u)   reg_m3_q16   = 32768u;
+            if (reg_m8_q16 > 32768u)   reg_m8_q16   = 32768u;
+            if (reg_bias_q16 > 32768u) reg_bias_q16 = 32768u;
             for (int r = 0; r < 8; r++) {
+                int32_t reg_r = (int32_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - maml_wnull_m3_q14(r, c)) *
-                                               (int32_t)reg_m3_q16, 16);
+                                               reg_r, 16);
                     int32_t w_next = (int32_t)g_w_m3_q14[r][c] - decay;
                     g_w_m3_q14[r][c] = (r < 6) ? sat_comp_m3_q14(w_next) : sat_comp_w_q14(w_next);
                     g_w0_m3_q14[r][c] = g_w_m3_q14[r][c];
                 }
             }
             for (int r = 0; r < 7; r++) {
+                int32_t reg_r = (int32_t)((r < 6) ? reg_m8_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     int32_t decay = rshift_rne(((int32_t)g_w_m8_q14[r][c] - maml_wnull_m8_q14(r, c)) *
-                                               (int32_t)reg_m8_q16, 16);
+                                               reg_r, 16);
                     g_w_m8_q14[r][c] = sat_comp_w_q14((int32_t)g_w_m8_q14[r][c] - decay);
                     g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
                 }
