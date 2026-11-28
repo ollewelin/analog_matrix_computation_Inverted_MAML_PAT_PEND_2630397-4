@@ -1947,6 +1947,13 @@ static uint16_t g_reg_m3_scale_q8   = 256u;
 static uint16_t g_reg_m8_scale_q8   = 256u;
 static uint16_t g_reg_bias_scale_q8 = 1280u;
 
+/* Per-column training enable bitmasks for M(3) Row 6 (Clk/Bias) and Row 7 (Ref).
+ * Bit c=1 enables gradient/L2 updates on column c; bit c=0 freezes the initialized baseline.
+ * 0x2A = Col 1,3,5 trained from center while Col 0,2,4 stay frozen on staircase;
+ * 0x00 = M(3) Row 7 Ref stays 100% frozen on staircase. */
+static uint8_t  g_m3_r6_train_mask  = 0x2Au;
+static uint8_t  g_m3_r7_train_mask  = 0x00u;
+
 /* Momentum + back-calculation anti-windup step helper: integrates L2 decay smoothly inside
  * velocity and projects velocity to the actually realized step when hitting ±lim_q14 rails. */
 static inline int16_t maml_momentum_step_antiwindup(int16_t w_cur, int16_t w_null, int16_t g_avg,
@@ -2087,6 +2094,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                 int32_t  lim_m3 = (r < 6) ? lim_m3_q14 : lim_m8_q14;
                 uint16_t reg_r  = (uint16_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
+                    if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
+                    if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
                     int16_t g_avg = sat_q14(batch_acc_m3[r][c] / (int32_t)valid_samples);
                     g_w_m3_q14[r][c] = maml_momentum_step_antiwindup(
                         g_w_m3_q14[r][c], (int16_t)maml_wnull_m3_q14(r, c), g_avg,
@@ -2110,6 +2119,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
             for (int r = 0; r < 8; r++) {
                 int32_t reg_r = (int32_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
+                    if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
+                    if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
                     g_vel_m3_q14[r][c] /= 2;
                     int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - maml_wnull_m3_q14(r, c)) *
                                                reg_r, 16);
@@ -2142,6 +2153,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
             for (int r = 0; r < 8; r++) {
                 int32_t reg_r = (int32_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
+                    if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
+                    if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
                     int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - maml_wnull_m3_q14(r, c)) *
                                                reg_r, 16);
                     int32_t w_next = (int32_t)g_w_m3_q14[r][c] - decay;

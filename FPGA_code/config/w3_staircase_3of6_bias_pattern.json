@@ -1,0 +1,23 @@
+{
+  "name": "w3_staircase_3of6_bias_pattern",
+  "description": "Matrix 3 (8x6) with Col 0,2,4 frozen on staircase [-40, -, -8, -, +24, -] and Col 1,3,5 initialized at center 0 for trainable bias; Row 7 fixed on complementary staircase; Matrix 8 (7x6) Row 6 bias initialized at center 0",
+  "w_m3_lsb": [
+    [  0,   0,   0,   0,   0,   0],
+    [  0,   0,   0,   0,   0,   0],
+    [  0,   0,   0,   0,   0,   0],
+    [  0,   0,   0,   0,   0,   0],
+    [  0,   0,   0,   0,   0,   0],
+    [  0,   0,   0,   0,   0,   0],
+    [-40,   0,  -8,   0,  24,   0],
+    [ 40,  24,   8,  -8, -24, -40]
+  ],
+  "w_m8_lsb": [
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0]
+  ]
+}

@@ -271,6 +271,7 @@ def main():
     parser.add_argument("--cooldown-sec", type=float, default=60.0, help="Pre-run forced cooldown in seconds (default 60s)")
     parser.add_argument("--load-dc-calib", type=str, default="FPGA_code/config/r1_dc_cal_fixed.json", help="Path to locked DC calibration JSON (or empty/none to fit new calibration)")
     parser.add_argument("--save-dc-calib", type=str, default="", help="Path to save freshly calibrated cold DC calibration JSON")
+    parser.add_argument("--staircase-json", type=str, default="", help="Optional custom staircase/bias init JSON path")
     parser.add_argument("--out-json", type=str, default="FPGA_code/logs/bit_slicing/opt_r20dc_fix_extended_15pct_60cyc_35pct_6cyc_cl90.json")
     args = parser.parse_args()
 
@@ -374,10 +375,17 @@ def main():
     client.set_data_color(COLOR_WHITE, 0.0)
     time.sleep(0.03)
 
-    cfg = get_staircase_config()
-    init_w_m3 = [row[:] for row in cfg["w_m3_lsb"]]
-    w_m8_zero = [[0]*6 for _ in range(7)]
-    init_payload = build_center_weights_payload(1)
+    if args.staircase_json:
+        with open(args.staircase_json, "r") as f_sc:
+            cfg = json.load(f_sc)
+        init_w_m3 = [row[:] for row in cfg["w_m3_lsb"]]
+        w_m8_zero = [[0]*6 for _ in range(7)]
+        init_payload = build_custom_weights_payload(init_w_m3, cfg["w_m8_lsb"], 1)
+    else:
+        cfg = get_staircase_config()
+        init_w_m3 = [row[:] for row in cfg["w_m3_lsb"]]
+        w_m8_zero = [[0]*6 for _ in range(7)]
+        init_payload = build_center_weights_payload(1)
     payload_zero_w8 = build_custom_weights_payload(init_w_m3, w_m8_zero, 1)
 
     # Pre-cooldown
