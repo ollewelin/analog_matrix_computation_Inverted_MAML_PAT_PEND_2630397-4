@@ -127,6 +127,14 @@ def make_timeline_figure(data: dict, base_t: np.ndarray, base_e: np.ndarray, bas
             last_p = p
     bounds.append(t_min[-1])
 
+    freeze_times_min = []
+    prev_frz = False
+    for i, r in enumerate(hist):
+        cur_frz = bool(r.get("weights_frozen_hold", False))
+        if cur_frz and not prev_frz:
+            freeze_times_min.append(t_min[i])
+        prev_frz = cur_frz
+
     fig, axes = plt.subplots(4, 1, figsize=(14, 12.5), sharex=True, gridspec_kw={"height_ratios": [2.4, 2.0, 1.7, 1.9]})
 
     ax0 = axes[0]
@@ -153,6 +161,10 @@ def make_timeline_figure(data: dict, base_t: np.ndarray, base_e: np.ndarray, bas
         warm_mask = t_s >= float(base_t[0])
         ax0.plot(t_min[warm_mask], eb[warm_mask], color="#d32f2f", linestyle="--", linewidth=1.6, label="Thermal OFF Baseline E_base(t)")
     ax0.axhline(8.0, color="gray", linestyle=":", linewidth=1.1, label="8.0-Bit Target")
+    for fi, tf_m in enumerate(freeze_times_min):
+        for ai, ax in enumerate(axes):
+            lbl = "Weight Freeze (10-pt avg, LR=0)" if (fi == 0 and ai == 0) else None
+            ax.axvline(tf_m, color="#0066ff", linestyle="--", linewidth=1.8, alpha=0.92, zorder=5, label=lbl)
     ax0.set_ylabel("Combined ENOB (b)", fontweight="bold")
     ax0.set_ylim(5.5, 10.2)
     ax0.grid(True, linestyle=":", alpha=0.6)
@@ -224,6 +236,14 @@ def make_matrix_by_col_figure(
             last_p = p
     bounds.append(t_min[-1])
 
+    freeze_times_min = []
+    prev_frz = False
+    for i, r in enumerate(hist):
+        cur_frz = bool(r.get("weights_frozen_hold", False))
+        if cur_frz and not prev_frz:
+            freeze_times_min.append(t_min[i])
+        prev_frz = cur_frz
+
     fig, axes = plt.subplots(2, 3, figsize=(15, 8.4), sharex=True, sharey=True)
     axes_flat = axes.ravel()
     num_rows_plot = weights.shape[1]
@@ -235,6 +255,8 @@ def make_matrix_by_col_figure(
         for pi in range(len(bounds) - 1):
             reg = meta["phases"][pi]["regler"]
             ax.axvspan(bounds[pi], bounds[pi + 1], color="#e8f5e9" if reg else "#ffebee", alpha=0.45, zorder=0)
+        for tf_m in freeze_times_min:
+            ax.axvline(tf_m, color="#0066ff", linestyle="--", linewidth=1.5, alpha=0.88, zorder=4)
         for row in range(num_rows_plot):
             lw = 1.45 if row >= 6 else 1.15
             ls = "--" if row >= 6 else "-"
@@ -279,9 +301,19 @@ def make_all_weights_figure(data: dict, out_path: Path):
         (axes[1, 0], w3_msb.reshape(len(t_min), -1), "Matrix 3 MSB (48 Weights)", "#ef6c00"),
         (axes[1, 1], w3_lsb.reshape(len(t_min), -1), "Matrix 3 LSB (48 Weights)", "#6a1b9a"),
     ]
+    freeze_times_min = []
+    prev_frz = False
+    for i, r in enumerate(hist):
+        cur_frz = bool(r.get("weights_frozen_hold", False))
+        if cur_frz and not prev_frz:
+            freeze_times_min.append(t_min[i])
+        prev_frz = cur_frz
     for ax, mat, title, col in panels:
         for j in range(mat.shape[1]):
             ax.plot(t_min, mat[:, j], color=col, alpha=0.45, linewidth=0.8)
+        for fi, tf_m in enumerate(freeze_times_min):
+            ax.axvline(tf_m, color="#0066ff", linestyle="--", linewidth=1.6, alpha=0.88, zorder=4,
+                       label="Freeze Boundary" if fi == 0 else None)
         ax.axhline(+90, color="#b71c1c", linestyle="--", linewidth=0.9)
         ax.axhline(-90, color="#b71c1c", linestyle="--", linewidth=0.9)
         ax.axhline(0, color="gray", linewidth=0.6)

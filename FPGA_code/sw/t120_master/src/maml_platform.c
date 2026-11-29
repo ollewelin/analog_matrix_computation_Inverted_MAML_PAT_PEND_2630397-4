@@ -3138,6 +3138,34 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     /* Set SGD momentum in Q0.16 (e.g. 0.98 -> 64225, 0.0 -> 0) */
                     uint16_t mom_q16 = (uint16_t)req[6] | ((uint16_t)req[7] << 8);
                     g_momentum_q16 = mom_q16;
+                } else if (subcmd == 8 && req_len >= 96) {
+                    /* Load exact M3[8][6] and M8[7][6] int8 weights into the active slice bank
+                     * and keep compensation enabled (g_comp_is_centered = 0) without recalibrating. */
+                    const int8_t *p_m3 = (const int8_t *)&req[6];
+                    const int8_t *p_m8 = (const int8_t *)&req[54];
+                    for (int r = 0; r < 8; r++) {
+                        for (int c = 0; c < 6; c++) {
+                            int16_t v = (int16_t)p_m3[r * 6 + c];
+                            if (v > 120)  v = 120;
+                            if (v < -120) v = -120;
+                            g_w_m3_q14[r][c]   = (int16_t)(v << 7);
+                            g_w0_m3_q14[r][c]  = g_w_m3_q14[r][c];
+                            g_vel_m3_q14[r][c] = 0;
+                        }
+                    }
+                    for (int r = 0; r < 7; r++) {
+                        for (int c = 0; c < 6; c++) {
+                            int16_t v = (int16_t)p_m8[r * 6 + c];
+                            if (v > 120)  v = 120;
+                            if (v < -120) v = -120;
+                            g_w_m8_q14[r][c]   = (int16_t)(v << 7);
+                            g_w0_m8_q14[r][c]  = g_w_m8_q14[r][c];
+                            g_vel_m8_q14[r][c] = 0;
+                        }
+                    }
+                    g_comp_is_centered = 0u;
+                    maml_sync_shadow_bytes();
+                    maml_refresh_all_columns();
                 }
             }
             t20_sync_heater_and_wdog();

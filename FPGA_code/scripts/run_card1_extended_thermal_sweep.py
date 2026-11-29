@@ -213,6 +213,18 @@ def execute_hardware_beat(
     }
 
 
+def send_binary_reliable(client: MamlUdpClient, opcode: int, payload: bytes, attempts: int = 8) -> bytes:
+    """Send an idempotent binary UDP command with retry on dropped packets or missed ACKs."""
+    for attempt in range(attempts):
+        if attempt > 0:
+            drain_udp(client)
+            time.sleep(0.002 * min(attempt, 4))
+        raw = client._send_binary(opcode, payload)
+        if raw is not None and len(raw) >= client.TELEM_SIZE:
+            return raw
+    raise RuntimeError(f"UDP command 0x{opcode:02X} timed out after {attempts} attempts.")
+
+
 def write_ring_buffer_atomic(data: dict):
     try:
         with open(RING_BUFFER_TMP, "w") as f:
@@ -272,6 +284,8 @@ def main():
     parser.add_argument("--load-dc-calib", type=str, default="FPGA_code/config/r1_dc_cal_fixed.json", help="Path to locked DC calibration JSON (or empty/none to fit new calibration)")
     parser.add_argument("--save-dc-calib", type=str, default="", help="Path to save freshly calibrated cold DC calibration JSON")
     parser.add_argument("--staircase-json", type=str, default="", help="Optional custom staircase/bias init JSON path")
+    parser.add_argument("--freeze-midpoint", type=float, default=0.0, help="Fraction of each Regler ON phase after which last N weights are averaged and frozen (e.g. 0.5 = 50%%)")
+    parser.add_argument("--freeze-avg-window", type=int, default=10, help="Number of trailing active Regler ON samples to average at freeze point (default 10)")
     parser.add_argument("--out-json", type=str, default="FPGA_code/logs/bit_slicing/opt_r20dc_fix_extended_15pct_60cyc_35pct_6cyc_cl90.json")
     args = parser.parse_args()
 
@@ -409,9 +423,9 @@ def main():
     # DC Zero cal
     flat_init_m3 = [init_w_m3[r][c] for r in range(8) for c in range(6)]
     zero_cal_payload = struct.pack("<B48b42b", 0, *flat_init_m3, *([0] * 42))
-    client._send_binary(MAML_CMD_CENTER_WEIGHTS, zero_cal_payload)
+    send_binary_reliable(client, MAML_CMD_CENTER_WEIGHTS, zero_cal_payload)
     time.sleep(0.05)
-    client._send_binary(MAML_CMD_CENTER_WEIGHTS, init_payload)
+    send_binary_reliable(client, MAML_CMD_CENTER_WEIGHTS, init_payload)
     time.sleep(0.05)
     verify_hw_clamp(client, args.clamp, attempts=8)
     client.set_heaters(False, [0, 0, 0, 0])
@@ -443,7 +457,7 @@ def main():
     for sid, (alp, bet) in [(0, (alpha_msb, beta_msb)), (1, (alpha_lsb, beta_lsb))]:
         a_q16 = [int(round(float(a) * 65536.0)) for a in alp]
         b_i16 = [max(-32768, min(32767, int(round(float(b))))) for b in bet]
-        client._send_binary(0x1E, struct.pack("<BB6i6h", 5, sid, *a_q16, *b_i16))
+        send_binary_reliable(client, 0x1E, struct.pack("<BB6i6h", 5, sid, *a_q16, *b_i16))
 
     print("  [+] MSB Static: alpha:", [round(x, 4) for x in alpha_msb], "beta:", [round(x, 1) for x in beta_msb])
     print("  [+] LSB Static: alpha:", [round(x, 4) for x in alpha_lsb], "beta:", [round(x, 1) for x in beta_lsb])
@@ -457,6 +471,8 @@ def main():
     last_regler_state = None
     last_phase_idx = -1
     pair_idx = 0
+    phase_active_w: list[dict] = []
+    phase_frozen = False
 
     print(f"[+] STARTING {total_duration_s/60:.1f}-MINUTE MULTI-STAGE EXPERIMENT:\n")
 
@@ -480,6 +496,8 @@ def main():
         if phase_idx != last_phase_idx:
             last_phase_idx = phase_idx
             phase_changed = True
+            phase_active_w = []
+            phase_frozen = False
             print(f"\n>>> [T={elapsed/60:.2f} min]: ENTERING {cur_phase['name']} (Duration {cur_phase['dur_s']:.0f}s, Heat {cur_phase['duty']:.0f}%) <<<")
 
         heater_macro_on = cur_phase["heater"]
@@ -493,8 +511,8 @@ def main():
             last_physical_heater_state = heater_macro_on
             last_physical_duty = heater_duty
 
-        # Reglering toggle
-        if reglering_on != last_regler_state:
+        # Reglering toggle (or phase reset)
+        if reglering_on != last_regler_state or (phase_changed and reglering_on):
             last_regler_state = reglering_on
             if reglering_on:
                 lr_q16 = lr_q16_active
@@ -505,14 +523,47 @@ def main():
                 reg_q16 = 0
                 print(f"    --> REGULATION OFF (Ablation W8=0, Free Drift)")
                 drain_udp(client)
-                client._send_binary(MAML_CMD_CENTER_WEIGHTS, payload_zero_w8)
+                send_binary_reliable(client, MAML_CMD_CENTER_WEIGHTS, payload_zero_w8)
                 time.sleep(0.01)
+
+        # Midpoint average-and-freeze during active Regler ON phase
+        if (
+            reglering_on
+            and (args.freeze_midpoint > 0.0)
+            and (not phase_frozen)
+            and (time_in_phase >= args.freeze_midpoint * cur_phase["dur_s"])
+            and len(phase_active_w) >= 1
+        ):
+            win = phase_active_w[-max(1, int(args.freeze_avg_window)):]
+            avg_m3_msb = np.clip(np.round(np.mean([w["m3_msb"] for w in win], axis=0)), -120, 120).astype(int)
+            avg_m8_msb = np.clip(np.round(np.mean([w["m8_msb"] for w in win], axis=0)), -120, 120).astype(int)
+            avg_m3_lsb = np.clip(np.round(np.mean([w["m3_lsb"] for w in win], axis=0)), -120, 120).astype(int)
+            avg_m8_lsb = np.clip(np.round(np.mean([w["m8_lsb"] for w in win], axis=0)), -120, 120).astype(int)
+
+            drain_udp(client)
+            send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 0))
+            send_binary_reliable(client, 0x1E, struct.pack(
+                "<B48b42b", 8,
+                *[int(v) for row in avg_m3_msb for v in row],
+                *[int(v) for row in avg_m8_msb for v in row],
+            ))
+            drain_udp(client)
+            send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 1))
+            send_binary_reliable(client, 0x1E, struct.pack(
+                "<B48b42b", 8,
+                *[int(v) for row in avg_m3_lsb for v in row],
+                *[int(v) for row in avg_m8_lsb for v in row],
+            ))
+            lr_q16 = 0
+            reg_q16 = 0
+            phase_frozen = True
+            print(f"    --> WEIGHT FREEZE HOLD @ T={elapsed/60:.2f} min ({len(win)}-sample avg loaded, LR=0 until OFF)")
 
         # -------------------------------------------------------------
         # BEAT 2k: MSB SLICE
         # -------------------------------------------------------------
         drain_udp(client)
-        client._send_binary(0x1E, struct.pack("<BB", 4, 0))
+        send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 0))
         client.set_w33_matrix(W_msb_silicon)
         res_msb = execute_hardware_beat(
             client, args.delay_us, lr_q16, reg_q16,
@@ -524,7 +575,7 @@ def main():
         # BEAT 2k+1: LSB SLICE
         # -------------------------------------------------------------
         drain_udp(client)
-        client._send_binary(0x1E, struct.pack("<BB", 4, 1))
+        send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 1))
         client.set_w33_matrix(W_lsb_silicon)
         res_lsb = execute_hardware_beat(
             client, args.delay_us, lr_q16, reg_q16,
@@ -553,6 +604,14 @@ def main():
             drain_udp(client)
             client._send_binary(MAML_CMD_CENTER_WEIGHTS, payload_zero_w8)
 
+        if reglering_on and (not phase_frozen):
+            phase_active_w.append({
+                "m3_msb": [[int(v) for v in row] for row in telem_msb.w_m3],
+                "m8_msb": [[int(v) for v in row] for row in telem_msb.w_m8],
+                "m3_lsb": [[int(v) for v in row] for row in telem_lsb.w_m3],
+                "m8_lsb": [[int(v) for v in row] for row in telem_lsb.w_m8],
+            })
+
         pair_record = {
             "pair": pair_idx,
             "timestamp": time.time(),
@@ -563,6 +622,7 @@ def main():
             "heater_duty_pct": cur_phase["duty"],
             "heater_time_left_s": round(time_left_phase, 1),
             "reglering_on": reglering_on,
+            "weights_frozen_hold": bool(phase_frozen),
             "reglering_time_left_s": round(time_left_phase, 1),
             "enob_msb": round(enob_msb, 2),
             "enob_lsb": round(enob_lsb, 2),
@@ -611,7 +671,7 @@ def main():
 
         if pair_idx % 15 == 0:
             h_str = f"HEAT: {cur_phase['duty']:.0f}%" if heater_macro_on else "HEAT: OFF"
-            r_str = "REGL: ON " if reglering_on else "REGL: OFF"
+            r_str = ("REGL: FRZ" if phase_frozen else "REGL: ON ") if reglering_on else "REGL: OFF"
             print(f"Pair {pair_idx:5d} [{int(elapsed//60):02d}:{int(elapsed%60):02d}] | "
                   f"{cur_phase['name'][:18]:18s} | {h_str:9s} | {r_str} | "
                   f"MSB: {enob_msb:.2f} b | LSB: {enob_lsb:.2f} b | Comb: {combined_enob:.2f} b | "
@@ -633,6 +693,8 @@ def main():
                 "l2_reg": args.l2_reg,
                 "momentum": args.momentum,
                 "clamp_lsb": args.clamp,
+                "freeze_midpoint": args.freeze_midpoint,
+                "freeze_avg_window": args.freeze_avg_window,
                 "stage1_phases": args.stage1_phases,
                 "stage1_duty_pct": args.stage1_duty_pct,
                 "stage2_phases": args.stage2_phases,

@@ -318,7 +318,12 @@ class MamlUdpClient:
                     w = int(weights_6x6[r][c])
                     flat.append(max(-120, min(120, w)))
             payload = struct.pack("<B36b", 1, *flat)
-        res = self._send_binary(MAML_CMD_SET_W33, payload)
+        res = None
+        for _ in range(5):
+            res = self._send_binary(MAML_CMD_SET_W33, payload)
+            if res is not None:
+                break
+            time.sleep(0.002)
         return res is not None
 
     def set_w33_hidden_offset(self, offsets_6x6: List[List[int]]) -> bool:
