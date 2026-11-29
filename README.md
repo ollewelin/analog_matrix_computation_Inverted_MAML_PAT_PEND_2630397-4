@@ -56,8 +56,8 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
-### NOTE: Inverted MAML outer loop, 2026-11-25 not yet testing any MAML (Model Agnostic Meta Leraning)
-all test so far 2026-11-25 have not included any MAML outer loop, no testing any second order derivatives training yet! Only so far use the inner loop 2 layer analog neural Network path seems to converge sometimes fast sometimes slower depending on hyper parameters using the the Forward Hadamard Propagation (FHP) to adapt thermal drifts. Just first order derivatives from (FHP) to stabilize for this testing. However if very fast adaptation at fast heat transient for example LLM chunk load bursts maybe Inverted MAML outer loop should be investigated as well.
+#### Note: Inverted MAML Outer Loop Status (as of 2026-11-25 — No Model-Agnostic Meta-Learning Tested Yet)
+All tests up to 2026-11-25 have not included any MAML outer loop, and no second-order derivative training has been tested yet. So far, only the inner-loop 2-layer analog neural network path has been used; it converges faster or slower depending on the selected hyperparameters, relying strictly on first-order derivatives from Forward Hadamard Propagation (FHP) to adapt to and stabilize thermal drifts. However, for very rapid adaptation during sharp thermal transients—such as sudden LLM chunk load bursts—investigating the full Inverted MAML outer loop remains an important future direction.
 
 - **2026-06-10:** Initial concept and planning. Nothing tested on hardware yet (minimal SPICE simulations in June 2026). Plan outlined to build a 3x 6x6 analog matrix PCB with 500 kHz throughput, 8-bit R-2R DACs, 10-bit SAR ADCs, an Efinix Trion FPGA, and N-channel MOSFETs.
 - **2026-10-15 (Disclaimer & Cleanup):** Removed simulated / hallucinated data that was generated between Oct 14–15 by the AI agent. All unverified AI simulation results were cleaned out.
