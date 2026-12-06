@@ -839,3 +839,61 @@ Jämförelse mellan etablerade AIMC-metoder och Inverted MAML gällande offset/g
 /home/olle/anaconda3/bin/python FPGA_code/scripts/run_demo.py
 
 /home/olle/anaconda3/bin/python FPGA_code/scripts/run_demo.py --phase-sec 15 --cooldown-sec 15
+
+
+=============================================================
+# Kolla aktiv HW_LOGIC (0x20261128) och SW (v2.2-MAML):
+/home/olle/anaconda3/bin/python FPGA_code/scripts/verify_and_guard_version.py \
+  --expected-hw 0x20261128 --expected-sw v2.2-MAML
+
+# Om kortet behöver laddas om med senaste C-firmwaren (med subcmd 8 för frysning):
+/home/olle/anaconda3/bin/python FPGA_code/scripts/flash_soc.py
+
+/home/olle/anaconda3/bin/python -u gui/bit_slicing_live_gui.py
+
+/home/olle/anaconda3/bin/python -u FPGA_code/scripts/run_card1_extended_thermal_sweep.py \
+  --cold-duration-sec 30 --on-duration-sec 120 --off-duration-sec 30 \
+  --stage1-phases 6 --stage1-duty-pct 60 \
+  --stage2-phases 6 --stage2-duty-pct 60 \
+  --cooldown-sec 180 --k-batch 1 --lr 0.055 --l2-reg 1920 --momentum 0.9 --clamp 90 \
+  --load-dc-calib "" \
+  --staircase-json FPGA_code/config/w3_staircase_pattern.json \
+  --freeze-midpoint 0.5 --freeze-avg-window 10 \
+  --save-dc-calib FPGA_code/config/card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_frz50_mom0p80_dc_cal.json \
+  --out-json FPGA_code/logs/bit_slicing/card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_frz50_r20_lr0p055_l2_1920_mom0p80_cl90.json
+
+  pkill -SIGINT -f run_card1_extended_thermal_sweep.py
+
+  /home/olle/anaconda3/bin/python -u FPGA_code/scripts/run_card1_extended_thermal_sweep.py \
+  --cold-duration-sec 30 --on-duration-sec 120 --off-duration-sec 30 \
+  --stage1-phases 6 --stage1-duty-pct 60 \
+  --stage2-phases 6 --stage2-duty-pct 60 \
+  --cooldown-sec 180 --k-batch 1 --lr 0.055 --l2-reg 1920 --momentum 0.9 --clamp 90 \
+  --load-dc-calib "" \
+  --staircase-json FPGA_code/config/w3_staircase_pattern.json \
+  --freeze-midpoint 0.5 --freeze-avg-window 10 \
+  --save-dc-calib FPGA_code/config/card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_frz50_mom0p90_dc_cal.json \
+  --out-json FPGA_code/logs/bit_slicing/card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_frz50_r20_lr0p055_l2_1920_mom0p90_cl90.json
+
+
+  /home/olle/anaconda3/bin/python -u FPGA_code/scripts/run_card1_extended_thermal_sweep.py \
+  --cold-duration-sec 30 --on-duration-sec 120 --off-duration-sec 30 \
+  --stage1-phases 6 --stage1-duty-pct 60 \
+  --stage2-phases 6 --stage2-duty-pct 60 \
+  --cooldown-sec 30 --k-batch 1 --lr 0.055 --l2-reg 1920 --momentum 0.9 --clamp 90 \
+  --load-dc-calib "" \
+  --staircase-json FPGA_code/config/w3_staircase_pattern.json \
+  --freeze-midpoint 0.5 --freeze-avg-window 10 \
+  --save-dc-calib FPGA_code/config/card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_frz50_mom0p9_dc_cal_lr055.json \
+  --out-json FPGA_code/logs/bit_slicing/card2_1k1k_60pct_4xon_exthad_fixed_bias_ref_frz50_r20_lr0p055_l2_1920_mom0p9_cl90.json
+
+  ============
+  Temporal data 5.0ms to 6.0ms
+/home/olle/anaconda3/bin/python FPGA_code/temporal_5strata/run_temporal_5strata_bitslicing.py \
+  --ip 192.168.1.50 \
+  --t-min-us 5000 --t-max-us 6000 --num-strata 5 \
+  --cold-duration-sec 30 --on-duration-sec 120 --off-duration-sec 30 \
+  --stage1-phases 6 --stage1-duty-pct 60 --stage2-phases 6 --stage2-duty-pct 60 \
+  --lr 0.055 --l2-reg 1920 --momentum 0.90 --clamp 90 \
+  --freeze-midpoint 0.5 --freeze-avg-window 10 \
+  --out-json FPGA_code/logs/bit_slicing/card2_temporal_5strata_5to6ms_integral_frz50_r20_2.json

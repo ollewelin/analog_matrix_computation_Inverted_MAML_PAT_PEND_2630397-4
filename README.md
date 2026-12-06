@@ -335,6 +335,30 @@ All tests up to 2026-11-25 have not included any MAML outer loop, and no second-
     **5. Demo Report Documentation:**  
     - [📄 `INVERTED_MAML_CARD1_R20_LR0P055_L2_1920_MOM0P85_CL90_THERMAL_SLICING_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD1_R20_LR0P055_L2_1920_MOM0P85_CL90_THERMAL_SLICING_REPORT.pdf) (Complete 2-page publication report for Round 20 Live Demo, with Markdown version [here](FPGA_code/docs/INVERTED_MAML_CARD1_R20_LR0P055_L2_1920_MOM0P85_CL90_THERMAL_SLICING_REPORT.md))
 
+- **2026-12-06 (Card 2 `1k / 1k` 5-Strata Temporal Compensation `[5.00 .. 6.00 ms]`, True 2D Area Integrals & Live GUI Monitor):**
+  - **Temporal Proprioception Across Leaky 2T1C Capacitors:** Extended closed-loop bit-slicing + 50% midpoint weight freezing (`LR = 0`) from a single `5.0 ms` snapshot to **5 simultaneous temporal strata `[5.00, 5.25, 5.50, 5.75, 6.00 ms]`** (`ΔT = 1.00 ms`) across the exact `10.0 ms` capacitor refresh cycle, integrating squared error directly inside the T120 hardware frame engine (`u[29] / 6.0`) to measure **ENOB Area (`bit·ms`)** and **Loss Area (`LSB²·ms`)**.
+  - **Verified Cool-Start Silicon Results (`6,038` pairs, `0` frozen weight diffs across all 180 weights):**
+    - **Hot Cycle 5 (`P10 OFF` vs `P11 ON Frozen`):** Timeline ENOB Area **`7.09 bit·ms`** vs **`5.44 bit·ms`** (**`+1.66 bit·ms`** lift, **`2.05×`** Loss Area reduction from `109,458` to `53,514 LSB²·ms`); matching the frozen 2D temporal profile (**`+1.65 bit·ms`** lift, **`2.10×`** Loss Area reduction).
+    - **Late-Stage Thermal Hold (`P13 ON Frozen` vs `P14 OFF`):** **`7.34 bit·ms`** vs **`5.30 bit·ms`** (**`+2.04 bit·ms`** lift, **`2.38×`** Loss Area reduction from `117,773` to `49,424 LSB²·ms`).
+  - ![Card 2 5-Strata Temporal Live GUI Monitor](FPGA_code/docs/figures/fig_temporal_5strata_live_gui_capture.jpg)
+  - *Figure: Real-time 5-Strata Temporal Area ENOB Lift Monitor GUI (`6,031+` pairs) — Green: Training ON (Active); Yellow Dashed: Frozen Trained Weights (`LR = 0`); Red: Reglering OFF (Center), showing `+1.65 bit·ms` 2D ENOB Area Lift across `[5.00 .. 6.00 ms]`.*
+  - **Complete 9-Page Technical Report (including Oscilloscope `10.0 ms` Refresh Proof & All 180 Colored Weight Trajectories):** [📄 `INVERTED_MAML_CARD2_TEMPORAL_5TO6MS_TECHNICAL_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD2_TEMPORAL_5TO6MS_TECHNICAL_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD2_TEMPORAL_5TO6MS_TECHNICAL_REPORT.md))
+  - **Exact Terminal Commands (`5.00 .. 6.00 ms` Temporal Compensation + Live GUI):**
+    ```bash
+    # Terminal 1 — Live GUI (Training ON / Frozen LR=0 / Reglering OFF + 2D Area Lift)
+    /home/olle/anaconda3/bin/python FPGA_code/temporal_5strata/temporal_5strata_live_gui.py
+
+    # Terminal 2 — 5-Strata [5.00 .. 6.00 ms] Temporal Bit-Slicing + 60% Heat + 50% Freeze
+    /home/olle/anaconda3/bin/python FPGA_code/temporal_5strata/run_temporal_5strata_bitslicing.py \
+      --ip 192.168.1.50 \
+      --t-min-us 5000 --t-max-us 6000 --num-strata 5 \
+      --cold-duration-sec 30 --on-duration-sec 120 --off-duration-sec 30 \
+      --stage1-phases 6 --stage1-duty-pct 60 --stage2-phases 6 --stage2-duty-pct 60 \
+      --lr 0.055 --l2-reg 1920 --momentum 0.90 --clamp 90 \
+      --freeze-midpoint 0.5 --freeze-avg-window 10 \
+      --out-json FPGA_code/logs/bit_slicing/card2_temporal_5strata_5to6ms_integral_frz50_r20_2.json
+    ```
+
 - **2026-11-29 (Card 2 `1k / 1k` 50/50 Summing & Midpoint Weight Freeze Validation — `frz50_v2`):**
   - **Test Setup & Telemetry:** Executed an `8,739`-pair thermal stress run (`60%` PWM, `120 s ON / 30 s OFF`) on **Card 2** using the matched **`1k / 1k` (50/50)** summing attenuator and full-rank **`2×8` Sylvester $H_8$** Hadamard engine (`LR = 0.055`, `L2 = 1920`, `Momentum = 0.90`, `Clamp = ±90 LSB`, `K = 1`, `HW_LOGIC: 0x20261128`, `T120_SOC_ETH_FW v2.2-MAML`), freezing compensation weights to a **10-point moving average (`LR = 0`)** at the midpoint (`50%`) of each `ON` phase (`send_binary_reliable` UDP retries guaranteeing `0` frozen weight spikes).
   - **Results:** Achieved a record composite stability score of **`+4.183`** with **`+1.19 b`** weighted mean warm ENOB lift (averaging **`8.97 b`** in `P3` and holding **`8.22 b`** late / `8.23 b` frozen mean in `P11` after weight freeze) and **`1.94×`** total squared loss reduction (`0.20 b` steady jitter, `1.00` recovery).
@@ -379,6 +403,8 @@ All tests up to 2026-11-25 have not included any MAML outer loop, and no second-
 ### 📦 Verified Release Archives & Reproducibility Packages
 
 Release packages containing synthesized bitstreams (`*.bit`), flash hex (`*.hex`), open-source SystemVerilog HDL, RISC-V C-firmware, and test scripts are archived in [`FPGA_code/releases/`](FPGA_code/releases/):
+
+- [**`Release_20261206_Card2_Temporal_5to6ms_BitSlicing`**](FPGA_code/releases/Release_20261206_Card2_Temporal_5to6ms_BitSlicing/): **Complete Card 2 (`1k / 1k`) 5-Strata Temporal Compensation `[5.00 .. 6.00 ms]` Package (`HW_LOGIC: 0x20261128`, `v2.2-MAML`).** Includes isolated Python runner (`run_temporal_5strata_bitslicing.py`), Live GUI (`temporal_5strata_live_gui.py` with Training ON / Frozen `LR=0` / Reglering OFF vertical zones), report generators, exact terminal command examples, verified `6,038`-pair integral dataset (`+1.66 bit·ms` / `2.05×` in `P10→P11`, `+2.04 bit·ms` / `2.38×` in `P14→P13`, `0` frozen weight diffs), real oscilloscope `10.0 ms` refresh capture, all 5 colored 180-weight trajectory figures, and the complete 9-page Technical Report.
 
 - [**`Release_20261128_Card2_1k1k_60pct_4xON_ExtHad_FixedBiasRef_R20`**](FPGA_code/releases/Release_20261128_Card2_1k1k_60pct_4xON_ExtHad_FixedBiasRef_R20/): **Complete Card 2 (`1k / 1k`) Extended `2×8` Sylvester $H_8$ Hadamard Champion Package (`R20`, `HW_LOGIC: 0x20261128`, `v2.2-MAML`).** Configured with `LR=0.055`, `L2=1920`, `Momentum=0.90`, `Clamp=±90 LSB`, `K=1`, and programmable Bias/Ref train/freeze masks (`g_m3_r6_train_mask`, `g_m3_r7_train_mask`, `g_m8_r6_train_mask` = `0x00` frozen staircase). Includes synthesized `T120F324` `.bit`/`.hex`/`.timing.rpt`, Verilog HDL, C firmware, Python runners/report scripts, and the Card 2 Comprehensive Report (`+0.97 b` lift, `1.54×` loss cut, score `+3.093`).
 

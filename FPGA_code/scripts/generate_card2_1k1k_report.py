@@ -166,7 +166,8 @@ def make_timeline_figure(data: dict, base_t: np.ndarray, base_e: np.ndarray, bas
             lbl = "Weight Freeze (10-pt avg, LR=0)" if (fi == 0 and ai == 0) else None
             ax.axvline(tf_m, color="#0066ff", linestyle="--", linewidth=1.8, alpha=0.92, zorder=5, label=lbl)
     ax0.set_ylabel("Combined ENOB (b)", fontweight="bold")
-    ax0.set_ylim(5.5, 10.2)
+    y0_min = max(0.0, float(np.min(comb)) - 0.5)
+    ax0.set_ylim(min(5.5, y0_min), 10.2)
     ax0.grid(True, linestyle=":", alpha=0.6)
     ax0.legend(loc="lower left", fontsize=9, framealpha=0.92)
 
@@ -178,7 +179,8 @@ def make_timeline_figure(data: dict, base_t: np.ndarray, base_e: np.ndarray, bas
         warm_mask = t_s >= float(base_t[0])
         ax1.semilogy(t_min[warm_mask], lb[warm_mask], color="#5d4037", linestyle="--", linewidth=1.5, label="Thermal OFF Baseline Loss")
     ax1.set_ylabel("Total Loss (LSB², Log)", fontweight="bold")
-    ax1.set_ylim(1000, 80000)
+    y1_max = max(80000.0, float(np.max(loss_tot)) * 1.35)
+    ax1.set_ylim(max(500.0, float(np.min(loss_tot)) * 0.7), y1_max)
     ax1.grid(True, which="both", linestyle=":", alpha=0.6)
     ax1.legend(loc="upper left", fontsize=9, framealpha=0.92)
 
@@ -186,7 +188,9 @@ def make_timeline_figure(data: dict, base_t: np.ndarray, base_e: np.ndarray, bas
     ax2.plot(t_min, _rolling_mean(msb, 25), color="#1976d2", linewidth=1.8, label="MSB Slice ENOB")
     ax2.plot(t_min, _rolling_mean(lsb, 25), color="#7b1fa2", linewidth=1.8, label="LSB Slice ENOB")
     ax2.set_ylabel("Slice ENOB (b)", fontweight="bold")
-    ax2.set_ylim(3.0, 7.2)
+    y2_min = max(0.0, float(min(np.min(msb), np.min(lsb))) - 0.3)
+    y2_max = max(7.2, float(max(np.max(msb), np.max(lsb))) + 0.4)
+    ax2.set_ylim(min(3.0, y2_min), y2_max)
     ax2.grid(True, linestyle=":", alpha=0.6)
     ax2.legend(loc="lower left", fontsize=9, framealpha=0.92)
 
