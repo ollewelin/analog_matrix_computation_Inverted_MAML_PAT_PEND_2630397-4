@@ -1259,10 +1259,12 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
         } else if (g_tel.jumper_mode == JUMPER_BYPASS_SIG2) {
             g_tel.sigma2_slope[j] = 16384; /* 1.0 in Q1.14 */
         } else {
+            /* Patent SE 2630397-4 Eq. 6: Smooth regularized carrier slope (no bang-bang sign jump).
+             * 40-step silicon diagnostic confirmed xk * s_kj > 0 on 80-100% of steps. */
             int32_t s_kj = sens_m8[best_k][j];
             int32_t num  = xk * s_kj;
-            if (num < 0) num = -num;
             int32_t slope_q14 = 2048 + ((num << 13) / denom);
+            if (slope_q14 < 0)     slope_q14 = 0;
             if (slope_q14 > 16384) slope_q14 = 16384;
             g_tel.sigma2_slope[j] = (int16_t)slope_q14;
         }
@@ -1949,9 +1951,9 @@ static uint16_t g_reg_bias_scale_q8 = 1280u;
 
 /* Per-column training enable bitmasks for M(3) Row 6 (Clk/Bias), M(3) Row 7 (Ref),
  * and M(8) Row 6 (Bias). Bit c=1 enables updates; 0x00 freezes the initialized baseline. */
-static uint8_t  g_m3_r6_train_mask  = 0x00u;
-static uint8_t  g_m3_r7_train_mask  = 0x00u;
-static uint8_t  g_m8_r6_train_mask  = 0x00u;
+static uint8_t  g_m3_r6_train_mask  = 0x3Fu;
+static uint8_t  g_m3_r7_train_mask  = 0x3Fu;
+static uint8_t  g_m8_r6_train_mask  = 0x3Fu;
 
 /* Momentum + back-calculation anti-windup step helper: integrates L2 decay smoothly inside
  * velocity and projects velocity to the actually realized step when hitting ±lim_q14 rails. */

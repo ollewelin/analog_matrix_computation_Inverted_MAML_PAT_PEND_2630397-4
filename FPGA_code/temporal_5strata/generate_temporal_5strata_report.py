@@ -55,6 +55,7 @@ def make_timeline_plot(d: dict, out_png: str):
             last_p = p
     bounds.append(t_min[-1])
     frz = [t_min[i] for i in range(1, len(h)) if h[i].get("weights_frozen_hold") and not h[i - 1].get("weights_frozen_hold")]
+    m3c = [t_min[i] for i in range(1, len(h)) if h[i].get("m3_centered_hold") and not h[i - 1].get("m3_centered_hold")]
 
     dt_ms = max(0.001, (meta["t_max_us"] - meta["t_min_us"]) / 1000.0)
     enob_area = comb * dt_ms
@@ -81,7 +82,10 @@ def make_timeline_plot(d: dict, out_png: str):
     ax0.plot(t_min, rolling_mean(enob_area, 15), color="#0d47a1", linewidth=2.2, label=f"ENOB Area ∫[{meta['t_min_us']/1000:.1f}..{meta['t_max_us']/1000:.1f} ms] dt (bit·ms)")
     for fi, tf in enumerate(frz):
         for ai, ax in enumerate(axes):
-            ax.axvline(tf, color="#0066ff", linestyle="--", linewidth=1.6, label="50% Weight Freeze (LR=0)" if (fi == 0 and ai == 0) else None)
+            ax.axvline(tf, color="#0066ff", linestyle="--", linewidth=1.6, label="50% Weight Freeze M3+M8 (LR=0)" if (fi == 0 and ai == 0) else None)
+    for mi, tm in enumerate(m3c):
+        for ai, ax in enumerate(axes):
+            ax.axvline(tm, color="#d500f9", linestyle="-.", linewidth=1.6, label="75% M3 Centered / M8 Only (LR=0)" if (mi == 0 and ai == 0) else None)
     ax0.set_ylim(y_bot, y_top)
     ax0.set_ylabel("ENOB Area (bit·ms)", fontweight="bold")
     ax0.grid(True, linestyle=":", alpha=0.6)

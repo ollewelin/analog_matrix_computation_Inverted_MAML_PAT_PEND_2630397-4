@@ -180,6 +180,7 @@ def main():
     parser.add_argument("--momentum", type=float, default=0.90)
     parser.add_argument("--clamp", type=int, default=90)
     parser.add_argument("--freeze-midpoint", type=float, default=0.5)
+    parser.add_argument("--m3-center-midpoint", type=float, default=0.75)
     parser.add_argument("--freeze-avg-window", type=int, default=10)
     parser.add_argument("--staircase-json", default="FPGA_code/config/w3_staircase_pattern.json")
     parser.add_argument("--save-dc-calib", default="FPGA_code/config/card2_temporal_5strata_dc_cal.json")
@@ -290,6 +291,8 @@ def main():
     last_p, last_heat, last_duty, last_reg = -1, None, None, None
     phase_active_w = []
     phase_frozen = False
+    phase_m3_centered = False
+    frozen_am8 = {}
     pair_idx = 0
 
     try:
@@ -311,6 +314,8 @@ def main():
                 last_p = pidx
                 phase_active_w = []
                 phase_frozen = False
+                phase_m3_centered = False
+                frozen_am8 = {}
                 print(f"\n>>> [T={elapsed/60:.2f} min] {cp['name']} <<<")
 
             if cp["heater"] != last_heat or cp["duty"] != last_duty:
@@ -332,6 +337,7 @@ def main():
                 for sid, key_m3, key_m8 in [(0, "m3_msb", "m8_msb"), (1, "m3_lsb", "m8_lsb")]:
                     am3 = np.clip(np.round(np.mean([w[key_m3] for w in win], axis=0)), -120, 120).astype(int)
                     am8 = np.clip(np.round(np.mean([w[key_m8] for w in win], axis=0)), -120, 120).astype(int)
+                    frozen_am8[sid] = am8
                     drain_udp(client)
                     send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, sid))
                     send_binary_reliable(client, 0x1E, struct.pack(
@@ -340,7 +346,20 @@ def main():
                         *[int(v) for r in am8 for v in r],
                     ))
                 lr_q16, reg_q16, phase_frozen = 0, 0, True
-                print(f"    --> WEIGHT FREEZE @ T={elapsed/60:.2f} min ({len(win)}-pt avg, LR=0)")
+                print(f"    --> WEIGHT FREEZE (M3+M8) @ T={elapsed/60:.2f} min ({len(win)}-pt avg, LR=0)")
+
+            if cp["regler"] and args.m3_center_midpoint > 0 and phase_frozen and not phase_m3_centered and time_in_p >= args.m3_center_midpoint * cp["dur_s"]:
+                for sid in (0, 1):
+                    am8 = frozen_am8.get(sid, np.zeros((7, 6), dtype=int))
+                    drain_udp(client)
+                    send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, sid))
+                    send_binary_reliable(client, 0x1E, struct.pack(
+                        "<B48b42b", 8,
+                        *[int(v) for r in init_w_m3 for v in r],
+                        *[int(v) for r in am8 for v in r],
+                    ))
+                phase_m3_centered = True
+                print(f"    --> M3 CENTERED (M8 ONLY HOLD) @ T={elapsed/60:.2f} min (LR=0)")
 
             drain_udp(client)
             send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 0))
@@ -366,6 +385,7 @@ def main():
                 "pair": pair_idx, "elapsed_s": round(elapsed, 1), "phase_idx": pidx, "phase_name": cp["name"],
                 "heater_on": cp["heater"], "heater_duty_pct": cp["duty"], "reglering_on": cp["regler"],
                 "weights_frozen_hold": bool(phase_frozen),
+                "m3_centered_hold": bool(phase_m3_centered),
                 "enob_msb": round(em, 2), "enob_lsb": round(el, 2), "combined_enob_raw": round(cb, 2),
                 "loss_msb": round(rm["loss_lsb2"], 1), "loss_lsb": round(rl["loss_lsb2"], 1),
                 "w8_msb_range": [min(min(r) for r in tm.w_m8), max(max(r) for r in tm.w_m8)],
@@ -378,7 +398,7 @@ def main():
                 "w3_lsb": [[int(v) for v in r] for r in tl.w_m3],
             })
             if pair_idx % 10 == 0:
-                print(f"Pair {pair_idx:4d} [{int(elapsed//60):02d}:{int(elapsed%60):02d}] P{pidx+1:2d} | Comb: {cb:.2f} b | FRZ={phase_frozen}")
+                print(f"Pair {pair_idx:4d} [{int(elapsed//60):02d}:{int(elapsed%60):02d}] P{pidx+1:2d} | Comb: {cb:.2f} b | FRZ={phase_frozen} M3C={phase_m3_centered}")
                 live_tmp = "FPGA_code/temporal_5strata/temporal_live_status.json.tmp"
                 live_dst = "FPGA_code/temporal_5strata/temporal_live_status.json"
                 try:
@@ -392,6 +412,7 @@ def main():
                                     "phase_idx": r["phase_idx"],
                                     "reglering_on": r["reglering_on"],
                                     "weights_frozen_hold": r["weights_frozen_hold"],
+                                    "m3_centered_hold": r["m3_centered_hold"],
                                 }
                                 for r in full_history
                             ],
@@ -411,7 +432,7 @@ def main():
                 "card": "Card 2 (1k/1k)", "t_min_us": args.t_min_us, "t_max_us": args.t_max_us,
                 "num_strata": args.num_strata, "eval_delays_us": eval_delays,
                 "lr": args.lr, "l2_reg": args.l2_reg, "momentum": args.momentum, "clamp_lsb": args.clamp,
-                "freeze_midpoint": args.freeze_midpoint, "freeze_avg_window": args.freeze_avg_window,
+                "freeze_midpoint": args.freeze_midpoint, "m3_center_midpoint": args.m3_center_midpoint, "freeze_avg_window": args.freeze_avg_window,
                 "total_pairs": len(full_history), "phases": phases,
             },
             "calib_msb": {"alpha": a_msb.tolist(), "beta": b_msb.tolist()},

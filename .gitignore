@@ -118,3 +118,6 @@ FPGA_code/logs/thermal_cycling/*.tmp
 FPGA_code/logs/bit_slicing/*.json
 FPGA_code/logs/bit_slicing/*.tmp
 FPGA_code/logs/bit_slicing/*.log
+
+# Local YouTube video production assets (not tracked in git)
+YouTube/

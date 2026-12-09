@@ -50,10 +50,12 @@ def compute_area_lift(delays_ms, y_on, y_off):
 
 
 def infer_state(r: dict) -> str:
-    """Return 'OFF', 'TRAIN', or 'FROZEN' for a history sample."""
+    """Return 'OFF', 'TRAIN', 'FROZEN', or 'FROZEN_M8_ONLY' for a history sample."""
     if "reglering_on" in r:
         if not r["reglering_on"]:
             return "OFF"
+        if r.get("m3_centered_hold"):
+            return "FROZEN_M8_ONLY"
         return "FROZEN" if r.get("weights_frozen_hold") else "TRAIN"
     tm = float(r["elapsed_s"]) / 60.0
     for t0, t1, reg, t_frz, _lbl in DEFAULT_SCHEDULE:
@@ -98,10 +100,11 @@ def main():
                     seg_start = i
             segs.append((t_min[seg_start], t_min[-1], states[seg_start]))
 
-            seen = {"TRAIN": False, "FROZEN": False, "OFF": False}
+            seen = {"TRAIN": False, "FROZEN": False, "FROZEN_M8_ONLY": False, "OFF": False}
             style_map = {
                 "TRAIN": ("#22c55e", "-", 0.10, "Training ON (Active)"),
-                "FROZEN": ("#facc15", "--", 0.11, "Frozen Trained Weights (LR=0)"),
+                "FROZEN": ("#facc15", "--", 0.11, "Frozen M3+M8 (LR=0)"),
+                "FROZEN_M8_ONLY": ("#e879f9", "-.", 0.13, "M3 Centered / M8 Only (LR=0)"),
                 "OFF": ("#ef4444", "-", 0.14, "Reglering OFF (Center)"),
             }
             for t0, t1, st in segs:
@@ -128,7 +131,12 @@ def main():
                     ax_tl.text(xm, y_hi - 0.12, plbl, ha="center", va="top", fontsize=8, fontweight="bold", color=c_txt)
 
             cur_st = states[-1]
-            cur_badge = {"TRAIN": "TRAINING ON", "FROZEN": "FROZEN WEIGHTS (LR=0)", "OFF": "REGLERING OFF (CENTER)"}[cur_st]
+            cur_badge = {
+                "TRAIN": "TRAINING ON",
+                "FROZEN": "FROZEN M3+M8 (LR=0)",
+                "FROZEN_M8_ONLY": "M3 CENTERED / M8 ONLY (LR=0)",
+                "OFF": "REGLERING OFF (CENTER)",
+            }[cur_st]
             ax_tl.set_title(
                 f"5-Strata [5.00..6.00 ms] Temporal Integral Timeline ({len(hist)} pairs) | NOW: {cur_badge}",
                 fontweight="bold",
