@@ -1246,6 +1246,47 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
     g_tel.carrier_row_k = best_k;
 
     /* ========================================================================
+     * HARDWARE SCHEMATIC POLARITY & BUG HISTORY FOR LAYER-1 M(3) BACKPROP
+     * ------------------------------------------------------------------------
+     * EasyEDA PCB Signal Chain (SCH_Inverted_MAML_2026-09-04-1, "The ATOMIC TRIAD"
+     * & "SIGMOID_CELL" CBB1..CBB6):
+     *   1. Matrix(3) ColTIA diff pair -> ACT_IN+/- -> U1$CBB1.3 (diff amp)
+     *   2. U1$CBB1.3 -> R9$CBB1 (1k) -> U1$CBB1.2 (inverting BJT sigmoid)
+     *        -> Output pin 7 = SIG_OUT_FULL  ---> drives MATRIX(8) IN_ROW 1..6
+     *   3. SIG_OUT_FULL -> R1$CBB1 (3.3k) -> U1$CBB1.4 pin 13 (INVERTING '-')
+     *      with R14$CBB1 (2.7k) feedback -> Output pin 14 = SIG_OUT_Y
+     *        -> SIG_OUT_Y = -(2.7k / 3.3k) * SIG_OUT_FULL = -0.82 * SIG_OUT_FULL
+     *        ---> drives ADC(45) AIN 1..6!
+     *
+     * Consequence for M(3) Hadamard Demodulation (sens_m3 on ADC_45):
+     *   sens_m3[i][j] = d(ADC_45[j]) / dV_i^PTU
+     *                 = d(SIG_OUT_Y[j]) / dV_i^PTU
+     *                 = -0.82 * d(SIG_OUT_FULL[j]) / dV_i^PTU
+     *   Therefore ADC(45) is physically INVERTED (-1x) relative to the actual
+     *   voltage SIG_OUT_FULL entering MATRIX(8). Meanwhile M(8) Hadamard
+     *   (sens_m8 on ADC_49) never passes through U1$CBB1.4, so Eq. 2 for M(8)
+     *   always had the exact physical sign (+2.68 bit-ms ENOB lift).
+     *
+     * Dated Bug & Fix Chronology:
+     *   - [2026-12-09] BUG #1 (Eq. 6, sigma2_slope):
+     *       `if (num < 0) num = -num;` had been erroneously inserted into Eq. 6,
+     *       stripping the sign of xk * sens_m8[best_k][j]. Replaced with smooth
+     *       signed clamp `2048 + ((num << 13) / denom)` in [0, 16384].
+     *       (Note: intermediate `sgn * (2048 + mag)` caused +-2048 bang-bang
+     *       jumps on noisy steps; 40-step silicon probe confirmed xk * s_kj > 0
+     *       on 80-100% of steps.)
+     *   - [2026-12-10] BUG #2 (Eq. 7, grad_m3 sign inversion — r27 2h sweep):
+     *       In 10/10 thermally warm blocks (B02..B11, 33,538 pairs, 60% heat,
+     *       Refclk locked at 0 LSB drift, M3 osc damped to 0.04 LSB), resetting
+     *       M(3) to Center (M3C) outperformed keeping M(3) frozen (FRZ) in EVERY
+     *       block (dM3 = -0.038 to -0.271 bit-ms), and halving L2 (B03) made
+     *       dM3 even worse (-0.271 bit-ms) — textbook gradient ASCENT fighting L2.
+     *       FIX: Negated Eq. 7 product (`prod = -(sens_m3[i][j] * dx8[j])`) to
+     *       compensate for U1$CBB1.4 inversion between SIG_OUT_FULL and ADC(45).
+     *       Pending silicon A/B verification (scheduled 2026-12-11) to confirm
+     *       dM3 flips to strictly positive across warm blocks.
+     * ========================================================================
+     *
      * Equation 6: Regularized Inverse Scaling for Column Slope sigma_2'(y_j^(8))
      *   sigma_2'(y_j^(8)) approx (x_k^(8) / ((x_k^(8))^2 + alpha)) * <dz_j^(49)/dW_{k,j}^(8)>_H
      *   Evaluated using the strongest carrier row best_k from Equation 5, with
@@ -1260,8 +1301,8 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
         } else if (g_tel.jumper_mode == JUMPER_BYPASS_SIG2) {
             g_tel.sigma2_slope[j] = 16384; /* 1.0 in Q1.14 */
         } else {
-            /* Patent SE 2630397-4 Eq. 6: Smooth regularized carrier slope (no bang-bang sign jump).
-             * 40-step silicon diagnostic confirmed xk * s_kj > 0 on 80-100% of steps. */
+            /* [2026-12-09 FIX] Patent SE 2630397-4 Eq. 6: Smooth signed carrier slope
+             * (no abs(num) distortion and no +-2048 bang-bang sign jump). */
             int32_t s_kj = sens_m8[best_k][j];
             int32_t num  = xk * s_kj;
             int32_t slope_q14 = 2048 + ((num << 13) / denom);
@@ -1288,14 +1329,11 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
 
     /* ========================================================================
      * Equation 7: Layer 1 (M3) Weight Gradient (Direct Hadamard Product)
-     *   dL / dW_{i,j}^(3) = <dz_j^(45) / dV_i^PTU>_Hadamard * dx_j^(8)
+     *   dL / dW_{i,j}^(3) = - <dz_j^(45) / dV_i^PTU>_Hadamard * dx_j^(8)
      *   CRITICAL: NO digital multiplication by primary input x_i^(3)!
-     *   HARDWARE POLARITY (EasyEDA SIGMOID_CELL U1$CBB1.4, discovered 2026-12-10):
-     *     MATRIX(8) receives SIG_OUT_FULL (U1$CBB1.2 pin 7), whereas ADC(45)
-     *     measures SIG_OUT_Y (U1$CBB1.4 pin 14), which is an INVERTING stage
-     *     (-R14/R1 = -2.7k/3.3k = -0.82x). Therefore sens_m3 measured on ADC(45)
-     *     has the opposite sign of d(SIG_OUT_FULL)/dV_PTU, requiring negation here
-     *     so M(3) performs gradient DESCENT rather than ascent.
+     *   [2026-12-10 FIX] Leading minus sign compensates EasyEDA U1$CBB1.4
+     *   inverting buffer (-0.82x) between SIG_OUT_FULL (M8 input) and SIG_OUT_Y
+     *   (ADC_45 measurement). See full schematic & bug history block above.
      * ======================================================================== */
     for (int i = 0; i < 8; i++) {
         for (int j = 0; j < 6; j++) {
