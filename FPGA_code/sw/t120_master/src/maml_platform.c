@@ -138,6 +138,7 @@ static const uint16_t HADAMARD_16[16] = {
  * Global Platform State
  * ============================================================================ */
 static maml_telemetry_pkt_t g_tel;
+static uint8_t g_m3_grad_shift = 6u; /* Right-shift for Eq. 7 M(3) gradient (6=1.0x, 7=0.5x, 8=0.25x) */
 
 /* High-precision Q1.14 weight shadow registers (w_dac_off = w_q14 >> 7) */
 static int16_t g_w0_m3_q14[8][6];   /* Ref 40 Base Model W_0 for M3 */
@@ -1289,11 +1290,17 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
      * Equation 7: Layer 1 (M3) Weight Gradient (Direct Hadamard Product)
      *   dL / dW_{i,j}^(3) = <dz_j^(45) / dV_i^PTU>_Hadamard * dx_j^(8)
      *   CRITICAL: NO digital multiplication by primary input x_i^(3)!
+     *   HARDWARE POLARITY (EasyEDA SIGMOID_CELL U1$CBB1.4, discovered 2026-12-10):
+     *     MATRIX(8) receives SIG_OUT_FULL (U1$CBB1.2 pin 7), whereas ADC(45)
+     *     measures SIG_OUT_Y (U1$CBB1.4 pin 14), which is an INVERTING stage
+     *     (-R14/R1 = -2.7k/3.3k = -0.82x). Therefore sens_m3 measured on ADC(45)
+     *     has the opposite sign of d(SIG_OUT_FULL)/dV_PTU, requiring negation here
+     *     so M(3) performs gradient DESCENT rather than ascent.
      * ======================================================================== */
     for (int i = 0; i < 8; i++) {
         for (int j = 0; j < 6; j++) {
-            int32_t prod = (int32_t)sens_m3[i][j] * dx8[j];
-            grad_m3_out[i][j] = sat_q14(rshift_rne(prod, 6));
+            int32_t prod = -((int32_t)sens_m3[i][j] * dx8[j]);
+            grad_m3_out[i][j] = sat_q14(rshift_rne(prod, g_m3_grad_shift));
         }
     }
 }
@@ -1951,9 +1958,9 @@ static uint16_t g_reg_bias_scale_q8 = 1280u;
 
 /* Per-column training enable bitmasks for M(3) Row 6 (Clk/Bias), M(3) Row 7 (Ref),
  * and M(8) Row 6 (Bias). Bit c=1 enables updates; 0x00 freezes the initialized baseline. */
-static uint8_t  g_m3_r6_train_mask  = 0x3Fu;
-static uint8_t  g_m3_r7_train_mask  = 0x3Fu;
-static uint8_t  g_m8_r6_train_mask  = 0x3Fu;
+static uint8_t  g_m3_r6_train_mask  = 0x00u;
+static uint8_t  g_m3_r7_train_mask  = 0x00u;
+static uint8_t  g_m8_r6_train_mask  = 0x00u;
 
 /* Momentum + back-calculation anti-windup step helper: integrates L2 decay smoothly inside
  * velocity and projects velocity to the actually realized step when hitting ±lim_q14 rails. */
@@ -3168,6 +3175,15 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     g_comp_is_centered = 0u;
                     maml_sync_shadow_bytes();
                     maml_refresh_all_columns();
+                } else if (subcmd == 9 && req_len >= 9) {
+                    /* Dynamic M(3) LR shift and L2 scale tuning:
+                     *   req[6] = m3_grad_shift (clamped 4..10; 6=1.0x, 7=0.5x, 8=0.25x)
+                     *   req[7..8] = reg_m3_scale_q8 (uint16 LE; 256=1.0x, 128=0.5x, 64=0.25x) */
+                    uint8_t sh = req[6];
+                    if (sh < 4u) sh = 4u;
+                    if (sh > 10u) sh = 10u;
+                    g_m3_grad_shift = sh;
+                    g_reg_m3_scale_q8 = (uint16_t)req[7] | ((uint16_t)req[8] << 8);
                 }
             }
             t20_sync_heater_and_wdog();
