@@ -56,6 +56,28 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🏆 Latest Breakthrough (2026-12-11): `8.94 ± 0.004 bit·ms` Repeatable 2-Layer Analog Neural Network Convergence (`r32` `C10` Champion)
+- **Full 9-Page Publication Report:** [📄 `INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.md)) | **Software Release:** [📦 `Release_20261211_Card2_C10_Champion_9Bit_2Layer/`](FPGA_code/releases/Release_20261211_Card2_C10_Champion_9Bit_2Layer/)
+- **What Unlocked It:** Auditing the EasyEDA `SIGMOID_CELL` schematic revealed that `ADC(45)` (`SIG_OUT_Y`) passes through an extra **inverting & attenuating op-amp stage** (`U1$CBB1.4`, `R13 = 3.3 kΩ`, `R14 = 270 Ω`, gain **`-0.0818×`**) relative to `SIG_OUT_FULL` driving `MATRIX(8)`. Negating Equation 7 (`-(sens_m3 * dx8)`) fixed Layer-1 `M(3)` gradient polarity (`42/42` blocks strictly positive `Δ(M3)` across `r28`–`r31`), and compensating the **`12.2×` attenuation** with the new `C10` Champion hyperparameters (**`LR = 0.035, L2 = 640, Mom = 0.50, K = 4, M(3) LR = 4×, M(3) L2 = 0.125×`**, `Refclk` locked `0x00u`) unlocked full 2-layer convergence on physical silicon!
+- **Verified 5-Block Silicon Repeatability (`r32`, 60% Heat, `[5.00..6.00 ms]`, `2.5 min` training from Center):** Three consecutive steady-state restarts (`B03`–`B05`) converged to **`8.944 / 8.945 / 8.937 bit·ms` (`8.942 ± 0.004 bit·ms` Frozen ENOB, `LR = 0`)**, with a textbook two-stage S-curve (`M(8)` linear plateau at `~8.25` → `M(3)` nonlinear climb to `~8.95 bit·ms`), **`Δ(M3) = +1.53 to +1.73 bit·ms`**, **`0 LSB` Refclk drift**, and zero sawtooth oscillation (while `M(3)` data rows are still capped by the firmware's `±30 LSB` clamp `g_w_comp_clamp / 3`).
+
+![Card 2 r32 C10 Champion 5-Block ENOB Timeline, Repeatability & 2D Temporal Profiles](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig1_r32_enob_timeline_and_profiles.png)
+*Figure: `r32` 5-block verification (`6,061` pairs, `2.5 m TRN / 1 m FRZ / 1 m M3C / 30 s OFF`) — two-stage convergence to **`8.944 / 8.945 / 8.937 bit·ms`** in `B03`–`B05` and frozen 2D temporal profiles peaking near `9.45 bits`.*
+
+![Card 2 r32 Matrix 3 MSB Weights (48 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig4_r32_w3_msb_by_col.png)
+*Figure: Layer 1 — Matrix 3 MSB Slice (`48` synapses: `R0–R5` data rows smoothly converging with zero oscillation + `R6–R7` fixed `±40 LSB` temporal Refclk staircase).*
+
+![Card 2 r32 Matrix 3 LSB Weights (48 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig5_r32_w3_lsb_by_col.png)
+*Figure: Layer 1 — Matrix 3 LSB Slice (`48` synapses), showing laser-repeatable convergence across `B03`–`B05`.*
+
+![Card 2 r32 Matrix 8 MSB Weights (42 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig2_r32_w8_msb_by_col.png)
+*Figure: Layer 2 — Matrix 8 MSB Slice (`42` synapses), staying cleanly below the `±90 LSB` clamp rail with flat `LR = 0` frozen holds.*
+
+![Card 2 r32 Matrix 8 LSB Weights (42 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig3_r32_w8_lsb_by_col.png)
+*Figure: Layer 2 — Matrix 8 LSB Slice (`42` synapses), confirming full 180-synapse repeatability across consecutive restarts from Center.*
+
+---
+
 #### Note: Inverted MAML Outer Loop Status (as of 2026-11-25 — No Model-Agnostic Meta-Learning Tested Yet)
 All tests up to 2026-11-25 have not included any MAML outer loop, and no second-order derivative training has been tested yet. So far, only the inner-loop 2-layer analog neural network path has been used; it converges faster or slower depending on the selected hyperparameters, relying strictly on first-order derivatives from Forward Hadamard Propagation (FHP) to adapt to and stabilize thermal drifts. However, for very rapid adaptation during sharp thermal transients—such as sudden LLM chunk load bursts—investigating the full Inverted MAML outer loop remains an important future direction.
 
