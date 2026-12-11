@@ -24,6 +24,7 @@ import struct
 import signal
 import socket
 from pathlib import Path
+import argparse
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -69,14 +70,25 @@ STAIRCASE_JSON = "FPGA_code/config/w3_staircase_pattern.json"
 
 def main():
     global running
+    parser = argparse.ArgumentParser(description="Card 2 C10 Champion 5-Block Verification")
+    parser.add_argument("--tag", default="r32")
+    parser.add_argument("--trn-sec", type=float, default=150.0)
+    parser.add_argument("--cooldown-sec", type=float, default=180.0)
+    parser.add_argument("--out-json", default=OUT_JSON)
+    parser.add_argument("--dc-cal-json", default=DC_CAL_JSON)
+    cli = parser.parse_args()
+
+    out_json = cli.out_json
+    dc_cal_json = cli.dc_cal_json
+    tag = cli.tag
     ip, port = "192.168.1.50", 5000
     t_min_us, t_max_us, num_strata = 5000, 6000, 5
     duty_pct, clamp_lsb = 60.0, 90
-    off_s, trn_s, frz_s, m3c_s = 30.0, 150.0, 60.0, 60.0
-    cooldown_s = 180.0
+    off_s, trn_s, frz_s, m3c_s = 30.0, cli.trn_sec, 60.0, 60.0
+    cooldown_s = cli.cooldown_sec
     freeze_avg_window = 10
 
-    os.makedirs(os.path.dirname(os.path.abspath(OUT_JSON)), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(out_json)), exist_ok=True)
     ensure_version_guard(host=ip, port=port)
     client = MamlUdpClient(ip, port, timeout=1.8)
     try:
@@ -132,8 +144,8 @@ def main():
     print(f"[*] [r32_c10] Immediate Cold DC Cal (mid={mid_us} us, [{t_min_us}..{t_max_us}] us)...")
     a_msb, b_msb = calibrate_slice_temporal(client, M_msb, t_min_us, t_max_us)
     a_lsb, b_lsb = calibrate_slice_temporal(client, M_lsb, t_min_us, t_max_us)
-    os.makedirs(os.path.dirname(os.path.abspath(DC_CAL_JSON)), exist_ok=True)
-    with open(DC_CAL_JSON, "w") as f_cal:
+    os.makedirs(os.path.dirname(os.path.abspath(dc_cal_json)), exist_ok=True)
+    with open(dc_cal_json, "w") as f_cal:
         json.dump({
             "calib_msb": {"alpha": a_msb.tolist(), "beta": b_msb.tolist()},
             "calib_lsb": {"alpha": a_lsb.tolist(), "beta": b_lsb.tolist()},
@@ -252,8 +264,8 @@ def main():
             f"M3={summary['m3_osc_std_lsb']:.2f}/{summary['m3_max_abs_lsb']:.0f} "
             f"M8={summary['m8_osc_std_lsb']:.2f}/{summary['m8_max_abs_lsb']:.0f} ClkDr={refclk_drift}"
         )
-        write_json_atomic(OUT_JSON, build_output_dict())
-        print(f"   [+] Checkpoint saved -> {OUT_JSON} ({len(full_history)} pairs)")
+        write_json_atomic(out_json, build_output_dict())
+        print(f"   [+] Checkpoint saved -> {out_json} ({len(full_history)} pairs)")
 
     t_start = time.time()
     pwr = int(round(duty_pct))
@@ -407,8 +419,8 @@ def main():
             send_binary_reliable(client, MAML_CMD_CENTER_WEIGHTS, payload_zero_w8)
         except Exception:
             pass
-        write_json_atomic(OUT_JSON, build_output_dict())
-        print(f"[+] [r32_c10] Final JSON saved ({len(full_history)} pairs, {len(block_summaries)} blocks) -> {OUT_JSON}")
+        write_json_atomic(out_json, build_output_dict())
+        print(f"[+] [{tag}] Final JSON saved ({len(full_history)} pairs, {len(block_summaries)} blocks) -> {out_json}")
 
 
 if __name__ == "__main__":

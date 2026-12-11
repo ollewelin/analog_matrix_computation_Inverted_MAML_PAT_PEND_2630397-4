@@ -48,9 +48,9 @@ static inline int16_t sat_comp_w_q14(int32_t v) {
     return (int16_t)v;
 }
 
-/* Dynamic saturation for Layer 1 (M3 data rows 0..5) so it does not swamp fixed rows 6..7 */
+/* Dynamic saturation for Layer 1 (M3 data rows 0..5) — [2026-12-11] matched to M(8) ±g_w_comp_clamp */
 static inline int16_t sat_comp_m3_q14(int32_t v) {
-    int32_t m3_lim_lsb = (int32_t)g_w_comp_clamp / 3;
+    int32_t m3_lim_lsb = (int32_t)g_w_comp_clamp;
     if (m3_lim_lsb < 15) m3_lim_lsb = 15;
     int32_t lim = (m3_lim_lsb << 7);
     if (v >  lim) return (int16_t)lim;
@@ -2128,7 +2128,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
      * samples in the batch clipped), weight mutation is strictly suppressed (dW == 0). */
     if (g_lr_inner_q16 > 0u) {
         g_comp_is_centered = 0u;
-        int32_t m3_lim_lsb = (int32_t)g_w_comp_clamp / 3;
+        /* [2026-12-11] M(3) clamp matched to M(8) (±g_w_comp_clamp, e.g. ±90 LSB) */
+        int32_t m3_lim_lsb = (int32_t)g_w_comp_clamp;
         if (m3_lim_lsb < 15) m3_lim_lsb = 15;
         int32_t lim_m3_q14 = (m3_lim_lsb << 7);
         int32_t lim_m8_q14 = ((int32_t)g_w_comp_clamp << 7);
