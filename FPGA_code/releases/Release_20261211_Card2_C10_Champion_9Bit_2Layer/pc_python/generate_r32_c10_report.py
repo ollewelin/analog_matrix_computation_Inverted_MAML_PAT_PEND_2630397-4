@@ -18,7 +18,7 @@ MD_PATH = Path("FPGA_code/docs/INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPOR
 PDF_PATH = Path("FPGA_code/docs/INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.pdf")
 
 SCH_IMG = Path("FPGA_code/docs/figures/fig_20261211_sigmoid4_u1cbb1_4_inverting_stage.png")
-GUI_IMG = Path("FPGA_code/docs/figures/fig_20261211_r32_c10_champion_9bit_live_gui.png")
+GUI_IMG = Path("FPGA_code/docs/figures/fig_20261211_r32_two_stage_9bit_climb_live_gui.png")
 FIG1_ARCH_IMG = Path("Fig1.png")
 FIG8_FHP_IMG = Path("Fig8_Hadamard_carrier_injection_circuit.png")
 R27_OLD_IMG = Path("FPGA_code/temporal_5strata/reports_2h_sweep_60pct_r27/fig2_block_enob_and_delta_m3.png")
