@@ -18,7 +18,7 @@ MD_PATH = Path("FPGA_code/docs/INVERTED_MAML_CARD2_R33_9BIT_M3CLAMP90_5BLOCK_REP
 PDF_PATH = Path("FPGA_code/docs/INVERTED_MAML_CARD2_R33_9BIT_M3CLAMP90_5BLOCK_REPORT.pdf")
 
 SCH_IMG = Path("FPGA_code/docs/figures/fig_20261211_sigmoid4_u1cbb1_4_inverting_stage.png")
-GUI_IMG = Path("FPGA_code/docs/figures/fig_20261211_r32_two_stage_9bit_climb_live_gui.png")
+GUI_IMG = Path("FPGA_code/docs/figures/fig_20261211_r33_9bit_live_gui_6541pairs.png")
 FIG1_ARCH_IMG = Path("Fig1.png")
 FIG8_FHP_IMG = Path("Fig8_Hadamard_carrier_injection_circuit.png")
 R27_OLD_IMG = Path("FPGA_code/temporal_5strata/reports_2h_sweep_60pct_r27/fig2_block_enob_and_delta_m3.png")
@@ -282,7 +282,7 @@ def main():
         ax_g = fig_p3.add_axes([0.04, 0.04, 0.92, 0.38])
         ax_g.imshow(mpimg.imread(GUI_IMG))
         ax_g.axis("off")
-        ax_g.set_title("Live Two-Stage Neural Convergence on Physical Silicon: Stage 1 M(8) Plateau -> Stage 2 M(3) Climb > 9.0 bit-ms", fontsize=9.0, fontweight="bold")
+        ax_g.set_title("Live r33 Silicon Monitor (6,541 pairs, M3 Clamp = ±90 LSB): 5 Identical >9.0 bit-ms Climbs & 3-Bit M3C Drops", fontsize=9.0, fontweight="bold")
         ax_n = fig_p3.add_axes([0.48, 0.48, 0.48, 0.42])
         ax_n.axis("off")
         ax_n.text(0.0, 0.95,
