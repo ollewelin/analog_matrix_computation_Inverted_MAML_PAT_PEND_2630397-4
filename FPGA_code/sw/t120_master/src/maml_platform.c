@@ -1253,15 +1253,15 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
      *   1. Matrix(3) ColTIA diff pair -> ACT_IN+/- -> U1$CBB1.3 (diff amp)
      *   2. U1$CBB1.3 -> R9$CBB1 (1k) -> U1$CBB1.2 (inverting BJT sigmoid)
      *        -> Output pin 7 = SIG_OUT_FULL  ---> drives MATRIX(8) IN_ROW 1..6
-     *   3. SIG_OUT_FULL -> R1$CBB1 (3.3k) -> U1$CBB1.4 pin 13 (INVERTING '-')
-     *      with R14$CBB1 (2.7k) feedback -> Output pin 14 = SIG_OUT_Y
-     *        -> SIG_OUT_Y = -(2.7k / 3.3k) * SIG_OUT_FULL = -0.82 * SIG_OUT_FULL
+     *   3. SIG_OUT_FULL -> R13$CBB1 (3.3k) -> U1$CBB1.4 pin 13 (INVERTING '-')
+     *      with R14$CBB1 (270R) feedback -> Output pin 14 = SIG_OUT_Y
+     *        -> SIG_OUT_Y = -(270R / 3.3k) * SIG_OUT_FULL = -0.0818 * SIG_OUT_FULL
      *        ---> drives ADC(45) AIN 1..6!
      *
      * Consequence for M(3) Hadamard Demodulation (sens_m3 on ADC_45):
      *   sens_m3[i][j] = d(ADC_45[j]) / dV_i^PTU
      *                 = d(SIG_OUT_Y[j]) / dV_i^PTU
-     *                 = -0.82 * d(SIG_OUT_FULL[j]) / dV_i^PTU
+     *                 = -0.0818 * d(SIG_OUT_FULL[j]) / dV_i^PTU
      *   Therefore ADC(45) is physically INVERTED (-1x) relative to the actual
      *   voltage SIG_OUT_FULL entering MATRIX(8). Meanwhile M(8) Hadamard
      *   (sens_m8 on ADC_49) never passes through U1$CBB1.4, so Eq. 2 for M(8)
@@ -1332,8 +1332,11 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
      *   dL / dW_{i,j}^(3) = - <dz_j^(45) / dV_i^PTU>_Hadamard * dx_j^(8)
      *   CRITICAL: NO digital multiplication by primary input x_i^(3)!
      *   [2026-12-10 FIX] Leading minus sign compensates EasyEDA U1$CBB1.4
-     *   inverting buffer (-0.82x) between SIG_OUT_FULL (M8 input) and SIG_OUT_Y
-     *   (ADC_45 measurement). See full schematic & bug history block above.
+     *   inverting buffer (-270R/3.3k = -0.0818x) between SIG_OUT_FULL (M8 input)
+     *   and SIG_OUT_Y (ADC_45 measurement). See full schematic & bug history above.
+     *   [2026-12-10 FIX] Leading minus sign compensates EasyEDA U1$CBB1.4
+     *   inverting buffer (-270R/3.3k = -0.0818x) between SIG_OUT_FULL (M8 input)
+     *   and SIG_OUT_Y (ADC_45 measurement). See full schematic & bug history above.
      * ======================================================================== */
     for (int i = 0; i < 8; i++) {
         for (int j = 0; j < 6; j++) {
