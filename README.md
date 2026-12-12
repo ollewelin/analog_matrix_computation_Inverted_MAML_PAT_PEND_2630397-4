@@ -38,8 +38,8 @@ Everything in this repository—hardware schematics, PCB layouts, commercial ASI
 * **Zenodo Open Research Publication (DOI):** [🔗 `10.5281/zenodo.24030796`](https://zenodo.org/records/24030796)
 * **OSHWLab Interactive CAD, Schematics & PCB:** [🔗 `Inverted_MAML_6x6` on OSHWLab](https://oshwlab.com/olle_welin/project_yvkekxrp)
 * **EasyEDA Pro Cloud Editor:** [🔗 Open Directly in EasyEDA Pro](https://pro.easyeda.com/editor#id=901f528fcedd48afb0c852fa55bc80b4)
-*  **YouTube — heat testing at 2 stage bit sliced run:**
-(https://youtu.be/7_djRG0zqKU?is=gQ2Nx6fz03134yZ1)
+* **YouTube — 9-Bit Analog Neural Network on Real Hardware: Forward Hadamard Propagation (FHP) & Analog LoRA (`r33`):** [Watch on YouTube](https://www.youtube.com/watch?v=62wGaesNjjM)
+* **YouTube — Heat Testing at 2-Stage Bit-Sliced Run:** [Watch on YouTube](https://youtu.be/7_djRG0zqKU?is=gQ2Nx6fz03134yZ1)
 * **YouTube — Project Overview & Architecture Audio:** [Watch on YouTube](https://www.youtube.com/watch?v=LbWriQ0J6QY&t=72s)
 * **YouTube — Physical Silicon Hardware Bringup & Testing:** [Watch on YouTube](https://www.youtube.com/watch?v=x45Lw4IA8cg)
 
