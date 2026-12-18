@@ -57,7 +57,7 @@ Working with analog computing is an act of balancing physics and precision. Very
 ### Project Status & Development Timeline
 
 #### ⚠️ 2026-12-18 — Critical Measurement Retraction & ENOB Metric Error Notice
-- **All recent measurement reports from 2026-12-17 to 2026-12-18 (`r37`–`r43`) have been removed from this repository**, and the earlier **`r32`–`r33` "9-bit ENOB" claims below must also be treated as invalid as true signal-relative ENOB.**
+- **All "9-bit ENOB" / 2-stage bit-slicing measurement reports (`r32`–`r33` and `r37`–`r43`) have been removed from this repository.**
 - **What went wrong (again — caught by manual spot-check audit):**
   - The host Python evaluation code computed `ENOB = 11.0 - log2(RMSE_ADC)` against the fixed 11-bit ADC full-scale (`2048 LSB`), **instead of against the actual `x · W` matrix-vector output swing (`σ_signal`)**.
   - Because `M(33)` was heavily attenuated (`x_ref ∈ [-40, +40]`, compressed `M(33)` weights `±50`, and `1k/1k` summing), the real `x · W` signal on `ADC(49)` only had **`σ_signal = 16–31 LSB` RMS** (~1–1.5 % of ADC full-scale).
@@ -68,34 +68,6 @@ Working with analog computing is an act of balancing physics and precision. Very
   - **Not yet achieved:** Useful signal-relative matrix-vector bit precision (`ENOB > 0` / real 2-stage bit-slicing), because the actual `x · W` signal amplitude on `ADC(49)` was far too small relative to the residual error.
   - **Hardware files kept:** The updated `2026-12-17` `1k/1k` EasyEDA production files ([`EasyEDA/next_revision_2/`](EasyEDA/next_revision_2/)) and schematics ([`SCH_Inverted_MAML_2026-12-17.pdf`](EasyEDA/SCH_Inverted_MAML_2026-12-17.pdf)) remain in the repository.
   - All future benchmarks must strictly report **true signal-relative ENOB (`log2(σ_signal / RMSE)`) and SNR (dB)**.
-
----
-
-#### 🏆 Previous Milestone (2026-12-11): Card 2 (`1k/1k`) Breaking **`9.034 bit·ms`** (`r33`, Unified `±90 LSB` Clamp) & `8.94 ± 0.004 bit·ms` (`r32`) 2-Layer Analog Neural Network Convergence
-- **NEW — `r33` 9-Bit Barrier Breakthrough Report (Unified `M(3)` & `M(8)` Clamp = `±90 LSB`, 9 Pages):** [📄 `INVERTED_MAML_CARD2_R33_9BIT_M3CLAMP90_5BLOCK_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD2_R33_9BIT_M3CLAMP90_5BLOCK_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD2_R33_9BIT_M3CLAMP90_5BLOCK_REPORT.md))
-  - Raising Layer-1 `M(3)`'s firmware clamp from the old `±30 LSB` cap (`g_w_comp_clamp / 3`) to the **same `±90 LSB` clamp as `M(8)`** (`maml_platform.c`) immediately broke the **9.0-bit barrier in 4 of 5 blocks** (`3 min TRN / 1 min FRZ / 1 min M3C`, 60% heat, `[5.00..6.00 ms]`, `6,541` pairs): **`9.025 / 9.033 / 9.032 / 9.034 / 8.993 bit·ms` (Mean `9.023 ± 0.015 bit·ms` Frozen ENOB, `LR = 0`)**, Lift up to **`+3.030 bit·ms`**, **`Δ(M3)` up to `+2.953 bit·ms`**, and **100% unclamped 1:1 symmetry** (`M(3)` naturally settled at `±32–35 LSB`, `M(8)` at `±31–35 LSB`, far below `±90 LSB`, `0 LSB` Refclk drift)!
-
-![Card 2 r33 9-Bit Barrier Breakthrough Timeline & 2D Profiles (M3 Clamp = ±90 LSB)](FPGA_code/temporal_5strata/reports_r33_9bit_m3clamp90/fig1_r33_enob_timeline_and_profiles.png)
-*Figure: `r33` (`M(3)` clamp = `±90 LSB`, `3 m TRN / 1 m FRZ / 1 m M3C / 30 s OFF`) — breaking **`9.034 bit·ms`** (4/5 blocks > `9.0 bit·ms`, `9.023 ± 0.015 bit·ms` across cold-to-hot transition) with zero rail clamping (`±35 LSB` max out of `±90 LSB`).*
-
-- **Previous `r32` 9-Page Publication Report (`M(3)` Clamp `±30 LSB`):** [📄 `INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD2_R32_C10_CHAMPION_5BLOCK_REPORT.md)) | **Software Release:** [📦 `Release_20261211_Card2_C10_Champion_9Bit_2Layer/`](FPGA_code/releases/Release_20261211_Card2_C10_Champion_9Bit_2Layer/)
-- **What Unlocked It:** Auditing the EasyEDA `SIGMOID_CELL` schematic revealed that `ADC(45)` (`SIG_OUT_Y`) passes through an extra **inverting & attenuating op-amp stage** (`U1$CBB1.4`, `R13 = 3.3 kΩ`, `R14 = 270 Ω`, gain **`-0.0818×`**) relative to `SIG_OUT_FULL` driving `MATRIX(8)`. Negating Equation 7 (`-(sens_m3 * dx8)`) fixed Layer-1 `M(3)` gradient polarity (`42/42` blocks strictly positive `Δ(M3)` across `r28`–`r31`), and compensating the **`12.2×` attenuation** with the new `C10` Champion hyperparameters (**`LR = 0.035, L2 = 640, Mom = 0.50, K = 4, M(3) LR = 4×, M(3) L2 = 0.125×`**, `Refclk` locked `0x00u`) unlocked full 2-layer convergence on physical silicon!
-- **Verified 5-Block Silicon Repeatability (`r32`, 60% Heat, `[5.00..6.00 ms]`, `2.5 min` training from Center):** Three consecutive steady-state restarts (`B03`–`B05`) converged to **`8.944 / 8.945 / 8.937 bit·ms` (`8.942 ± 0.004 bit·ms` Frozen ENOB, `LR = 0`)**, with a textbook two-stage S-curve (`M(8)` linear plateau at `~8.25` → `M(3)` nonlinear climb to `~8.95 bit·ms`), **`Δ(M3) = +1.53 to +1.73 bit·ms`**, **`0 LSB` Refclk drift**, and zero sawtooth oscillation (while `M(3)` data rows are still capped by the firmware's `±30 LSB` clamp `g_w_comp_clamp / 3`).
-
-![Card 2 r32 C10 Champion 5-Block ENOB Timeline, Repeatability & 2D Temporal Profiles](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig1_r32_enob_timeline_and_profiles.png)
-*Figure: `r32` 5-block verification (`6,061` pairs, `2.5 m TRN / 1 m FRZ / 1 m M3C / 30 s OFF`) — two-stage convergence to **`8.944 / 8.945 / 8.937 bit·ms`** in `B03`–`B05` and frozen 2D temporal profiles peaking near `9.45 bits`.*
-
-![Card 2 r32 Matrix 3 MSB Weights (48 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig4_r32_w3_msb_by_col.png)
-*Figure: Layer 1 — Matrix 3 MSB Slice (`48` synapses: `R0–R5` data rows smoothly converging with zero oscillation + `R6–R7` fixed `±40 LSB` temporal Refclk staircase).*
-
-![Card 2 r32 Matrix 3 LSB Weights (48 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig5_r32_w3_lsb_by_col.png)
-*Figure: Layer 1 — Matrix 3 LSB Slice (`48` synapses), showing laser-repeatable convergence across `B03`–`B05`.*
-
-![Card 2 r32 Matrix 8 MSB Weights (42 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig2_r32_w8_msb_by_col.png)
-*Figure: Layer 2 — Matrix 8 MSB Slice (`42` synapses), staying cleanly below the `±90 LSB` clamp rail with flat `LR = 0` frozen holds.*
-
-![Card 2 r32 Matrix 8 LSB Weights (42 Synapses)](FPGA_code/temporal_5strata/reports_r32_c10_champion/fig3_r32_w8_lsb_by_col.png)
-*Figure: Layer 2 — Matrix 8 LSB Slice (`42` synapses), confirming full 180-synapse repeatability across consecutive restarts from Center.*
 
 ---
 
