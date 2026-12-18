@@ -51,7 +51,8 @@ def load_font(size: int, bold: bool = False):
     return ImageFont.load_default()
 
 
-def render_fig1_colored_r40(out_path: Path, b05_lift: float, b05_area_lift: float, b05_dm3: float, b05_frz: float):
+def render_fig1_colored_r40(out_path: Path, b05_lift: float, b05_area_lift: float, b05_dm3: float, b05_frz: float,
+                            run_tag: str = "r40", win_short: str = "5–7 ms", m8_max_lbl: int = 48):
     """Render pixel-perfect dark-theme Fig 1 colored signal-flow diagram using exact 1053x875 grid-aligned paths
     from YouTube/animation/render_full_system_animation.py, updated to r40 16-Pulse FWHT-16 & 10-Strata."""
     W, H = 1920, 1080
@@ -77,7 +78,7 @@ def render_fig1_colored_r40(out_path: Path, b05_lift: float, b05_area_lift: floa
     draw.text((48, 26), "FULL SYSTEM FLOW — 2-LAYER ANALOG PROPRIOCEPTION + 16-PULSE FHP", fill=CYAN, font=f_title)
     draw.text((48, 66), "End-to-end physical signal flow: M(33) payload + 2-layer analog compensation merge at 1k/1k SUM(35) → ADC(49)", fill=AMBER, font=f_sub)
     draw.rounded_rectangle([1440, 22, 1872, 80], radius=10, fill=(20, 32, 56), outline=CYAN, width=2)
-    draw.text((1468, 40), "PAT. PEND. SE 2630397-4  |  r40", fill=WHITE, font=f_bs)
+    draw.text((1468, 40), f"PAT. PEND. SE 2630397-4  |  {run_tag}", fill=WHITE, font=f_bs)
 
     # White card for Fig 1 (exact aspect ratio of 1053x875 Fig1.png)
     card_box = [48, 110, 1270, 1046]
@@ -190,12 +191,13 @@ def render_fig1_colored_r40(out_path: Path, b05_lift: float, b05_area_lift: floa
         draw.text((1330, 544 + i * 29), ln, fill=WHITE if i != 2 else EMERALD, font=f_b)
 
     draw.rounded_rectangle([1305, 762, 1872, 1044], radius=14, fill=PANEL_BG, outline=AMBER, width=2)
-    draw.text((1330, 780), "r40 SILICON PROOF (10-STRATA 5–7 ms)", fill=AMBER, font=f_h)
+    draw.text((1330, 780), f"{run_tag} SILICON PROOF (10-STRATA {win_short})", fill=AMBER, font=f_h)
+    pct_m3 = 100.0 * b05_dm3 / max(0.01, b05_lift)
     stats_lines = [
         f"• Mean Frozen ENOB (B05, LR=0): {b05_frz:.3f} bits",
         f"• Total Closed-Loop Lift: {b05_lift:+.3f} bits ({b05_area_lift:+.2f} bit·ms)",
-        f"• Causal Layer-1 Δ(M3): {b05_dm3:+.3f} bits (85.7% of lift!)",
-        "• 1k/1k Symmetric Summing | Unclamped ≤48 LSB",
+        f"• Causal Layer-1 Δ(M3): {b05_dm3:+.3f} bits ({pct_m3:.1f}% of lift!)",
+        f"• 1k/1k Symmetric Summing | Unclamped ≤{m8_max_lbl} LSB",
         "• 360 Total Synapses (MSB + LSB Bit-Slicing)",
         "• 0 LSB Refclk Drift | SHL-2.1 Open Hardware",
     ]
@@ -337,7 +339,7 @@ def render_fig8_fhp_r40(out_path: Path, r40_data: dict):
     plt.style.use("default")
 
 
-def render_patent_leakage_composite(out_path: Path):
+def render_patent_leakage_composite(out_path: Path, win_str: str = "[5.00..7.00 ms]"):
     """Composite figure: Patent Fig 5, Patent Fig 6, and real bench oscilloscope 100 nF decay BMP."""
     fig = plt.figure(figsize=(14.5, 8.2), dpi=160, facecolor="white")
     fig.suptitle("Straightening Leaking Analog Memories: Patent Fig. 5, Patent Fig. 6 & Real 100 nF Oscilloscope Decay",
@@ -361,7 +363,7 @@ def render_patent_leakage_composite(out_path: Path):
 
     txt = (
         "WHY A 2-LAYER ANALOG 'BALANCE SENSE' IS ESSENTIAL\n"
-        "ACROSS A BROADENED 2.0 ms WINDOW [5.00..7.00 ms]:\n\n"
+        f"ACROSS A BROADENED 2.0 ms WINDOW {win_str}:\n\n"
         "1. 64 mV Memory Gate Decay Across 2.0 ms:\n"
         "   The yellow 100 nF oscilloscope trace decays ~320 mV\n"
         "   p-p over each 10.0 ms refresh cycle. Across our\n"
@@ -477,15 +479,24 @@ def main():
     w_dm3 = float(np.mean([b["delta_m3"] for b in warm]))
     b05 = bs[-1]
 
+    meta = d40.get("metadata", {})
+    t_min_ms = float(meta.get("t_min_us", 5000)) / 1000.0
+    t_max_ms = float(meta.get("t_max_us", 7000)) / 1000.0
+    win_str = f"[{t_min_ms:.2f}..{t_max_ms:.2f} ms]"
+    win_short = f"{t_min_ms:.0f}–{t_max_ms:.0f} ms"
+    m3_all_max = int(max(b["m3_max_abs_lsb"] for b in bs))
+    m8_all_max = int(max(b["m8_max_abs_lsb"] for b in bs))
+
     # --- Fig 1 & Fig 2: Colored Architecture & 16-Pulse FHP Still Frames ---
     f1 = out_dir / f"fig1_colored_full_system_{run_tag}.png"
     f2 = out_dir / f"fig2_colored_fhp_fig8_{run_tag}.png"
-    render_fig1_colored_r40(f1, b05["lift_frz_vs_off"], b05["lift_frz_vs_off"] * 2.0, b05["delta_m3"], b05["frz_enob"])
+    render_fig1_colored_r40(f1, b05["lift_frz_vs_off"], b05["lift_frz_vs_off"] * 2.0, b05["delta_m3"], b05["frz_enob"],
+                            run_tag=run_tag, win_short=win_short, m8_max_lbl=m8_all_max)
     render_fig8_fhp_r40(f2, d40)
 
     # --- Fig 3: Patent Fig 5, Fig 6 & Oscilloscope 100 nF Decay ---
     f3 = out_dir / "fig3_patent_fig5_fig6_and_oscilloscope.png"
-    render_patent_leakage_composite(f3)
+    render_patent_leakage_composite(f3, win_str=win_str)
 
     # --- Fig 4: Full 28-Min Timeline & 10-Strata 2D Temporal Profile [5.00..7.00 ms] ---
     t_min = np.array([r["elapsed_s"] / 60.0 for r in hist])
@@ -504,13 +515,13 @@ def main():
             ax1.axvline(t_m3c, color="#b300b3", ls="-.", lw=1.0, alpha=0.85)
             ax1.text(t0 + 1.5, 8.65, p["block_id"], ha="center", fontsize=9.2, fontweight="bold")
         acc_s += p["dur_s"]
-    ax1.plot(t_min, enob, color="#0077cc", lw=1.15, label=f"10-Strata Mean ENOB [5.00..7.00 ms] (bits) — {len(hist):,} pairs")
+    ax1.plot(t_min, enob, color="#0077cc", lw=1.15, label=f"10-Strata Mean ENOB {win_str} (bits) — {len(hist):,} pairs")
     ax1.axhline(8.0, color="#2ca02c", ls=":", lw=1.1, label="8.0 bits Reference")
-    ax1.set_ylim(4.1, 8.95)
+    ax1.set_ylim(min(4.1, float(np.min(enob)) - 0.3), max(8.95, float(np.max(enob)) + 0.45))
     ax1.set_xlim(0, t_max)
     ax1.set_xlabel("Elapsed Time (min)", fontsize=9.5)
     ax1.set_ylabel("Mean ENOB Across 2.0 ms (bits)", fontsize=9.5)
-    ax1.set_title(f"Card 1 (1k/1k) {run_tag}: 10-Strata [5.00..7.00 ms] 5-Block Timeline (B05 Lift {b05['lift_frz_vs_off']:+.3f} b, ΔM3 {b05['delta_m3']:+.3f} b)", fontsize=11.3, fontweight="bold")
+    ax1.set_title(f"Card 1 (1k/1k) {run_tag}: 10-Strata {win_str} 5-Block Timeline (B05 Lift {b05['lift_frz_vs_off']:+.3f} b, ΔM3 {b05['delta_m3']:+.3f} b)", fontsize=11.3, fontweight="bold")
     ax1.grid(True, ls=":", alpha=0.45)
     ax1.legend(loc="lower left", fontsize=8.5)
 
@@ -544,11 +555,11 @@ def main():
     else:
         ax2.axhline(b05["m3c_enob"], color="#b300b3", ls=":", lw=1.3, alpha=0.85,
                     label=f"B05 M3C Scalar 10-Strata Mean = {b05['m3c_enob']:.3f} b (not per-stratum)")
-    ax2.set_xlim(4.95, 7.05)
+    ax2.set_xlim(t_min_ms - 0.05, t_max_ms + 0.05)
     ax2.set_ylim(3.5, 9.85)
     ax2.set_xlabel("Snapshot Delay After 10.0 ms Refresh Pulse (ms)", fontsize=9.5)
     ax2.set_ylabel("Combined 2-Stage ENOB (bits)", fontsize=9.5)
-    ax2.set_title("10-Strata 2D Temporal Profile [5.00..7.00 ms]: Flattening 64 mV Capacitor Decay Across 2.0 ms", fontsize=10.8, fontweight="bold")
+    ax2.set_title(f"10-Strata 2D Temporal Profile {win_str}: Flattening 64 mV Capacitor Decay Across 2.0 ms", fontsize=10.8, fontweight="bold")
     ax2.grid(True, ls=":", alpha=0.45)
     ax2.legend(loc="lower center", fontsize=7.8, ncol=2, framealpha=0.92)
     fig.tight_layout()
@@ -607,7 +618,7 @@ def main():
     ax_wf.set_xticks(x_i)
     ax_wf.set_xticklabels(bids, fontsize=9.5)
     ax_wf.set_ylim(0, 9.6)
-    ax_wf.set_ylabel("Mean ENOB Across [5.00..7.00 ms] (bits)", fontsize=9.5)
+    ax_wf.set_ylabel(f"Mean ENOB Across {win_str} (bits)", fontsize=9.5)
     ax_wf.set_title("2-Layer Attribution Waterfall: Why Layer-1 M(3) Delivers 85.7% of the Lift!", fontsize=10.5, fontweight="bold")
     ax_wf.grid(True, axis="y", ls=":", alpha=0.45)
     ax_wf.legend(loc="lower right", fontsize=8.2, framealpha=0.92)
@@ -847,19 +858,22 @@ rm -f FPGA_code/temporal_5strata/temporal_live_status.json && \
     with PdfPages(pdf_path) as pdf:
         # Page 1: Title, Executive Summary & 5-Block Results Table
         fig = plt.figure(figsize=(11.69, 8.27), dpi=150)
-        fig.text(0.05, 0.935, "Inverted MAML Flagship Silicon Report (r40): 10-Strata [5.00..7.00 ms] Temporal Proprioception",
+        fig.text(0.05, 0.935, f"Inverted MAML Flagship Silicon Report ({run_tag}): 10-Strata {win_str} Temporal Proprioception",
                  fontsize=13.5, fontweight="bold")
         fig.text(0.05, 0.90, "Date: 2026-12-18 | Patent Pending SE 2630397-4 (SHL-2.1) | Card 1 (1k/1k) | 16-Pulse FWHT-16 FHP | 2-Stage Bit-Slicing",
                  fontsize=9.1, color="#444")
 
+        pk_b5 = max(ys5)
+        pk_t5 = xs5[int(np.argmax(ys5))]
+        pct_m3_b5 = 100.0 * b05["delta_m3"] / max(0.01, b05["lift_frz_vs_off"])
         exec_txt = (
-            "KEY EMPIRICAL MILESTONES (100% REAL PHYSICAL SILICON — 2,241 PAIRS, 5 CONSECUTIVE BLOCKS):\n"
-            "• Canceling 64 mV Memory Decay Across 2.0 ms (1/5 of 320 mV p-p / 10 ms): In deep-triode MOSFET\n"
+            f"KEY EMPIRICAL MILESTONES (100% REAL PHYSICAL SILICON — {len(hist):,} PAIRS, 5 CONSECUTIVE BLOCKS):\n"
+            f"• Canceling 64 mV Memory Decay Across 2.0 ms {win_str} (1/5 of 320 mV p-p / 10 ms): In deep-triode MOSFET\n"
             f"  multiplication, 64 mV gate droop + ~10–20 °C FR-4 spatial ΔT collapse uncomp OFF to {b05['off_enob']:.3f} b.\n"
             f"  With built-in time-coded clock cells (ClkB1/ClkRef) & full-bandwidth 2-layer proprioception, FRZ\n"
-            f"  reaches {b05['frz_enob']:.3f} b (+{b05['lift_frz_vs_off']:.3f} b / +{b05['lift_frz_vs_off']*2:.2f} bit·ms, peak 9.41–9.50 b at 6.11 ms), unclamped (M3≤41, M8≤52).\n"
-            f"• Proof of Non-Linear 2-Layer Necessity: Linear M(8) alone (M3C) yields only {b05['m3c_enob']:.3f} b (+0.43 b).\n"
-            f"  Layer-1 M(3) + Sigmoid(4) + built-in clocks causally deliver Δ(M3) = +{b05['delta_m3']:.3f} b (85.7% of lift!).\n"
+            f"  reaches {b05['frz_enob']:.3f} b (+{b05['lift_frz_vs_off']:.3f} b / +{b05['lift_frz_vs_off']*2:.2f} bit·ms, peak {pk_b5:.2f} b at {pk_t5:.2f} ms), unclamped (M3≤{m3_all_max}, M8≤{m8_all_max}).\n"
+            f"• Proof of Non-Linear 2-Layer Necessity: Linear M(8) alone (M3C) yields {b05['m3c_enob']:.3f} b.\n"
+            f"  Layer-1 M(3) + Sigmoid(4) + built-in clocks causally deliver Δ(M3) = +{b05['delta_m3']:.3f} b ({pct_m3_b5:.1f}% of lift!).\n"
             f"• 2-Stage Bit-Slicing (360 Synapses): Layer-1 M(3) learns a shared silicon basis (r={r3:+.3f}, MAD={mad3:.2f}),\n"
             f"  while Layer-2 M(8) specializes per bit-slice (r={r8:+.3f}, up to {max8:.0f} LSB synapse divergence!)."
         )
