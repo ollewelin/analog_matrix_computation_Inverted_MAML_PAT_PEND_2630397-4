@@ -83,6 +83,12 @@ def main():
 
         hist = d.get("history", [])
         tp = d.get("temporal_profiles", {})
+        meta = d.get("metadata", {})
+        n_strata = int(meta.get("num_strata", 5))
+        t_min_ms = float(meta.get("t_min_us", 5000)) / 1000.0
+        t_max_ms = float(meta.get("t_max_us", 6000)) / 1000.0
+        win_lbl = f"{n_strata}-Strata [{t_min_ms:.2f}..{t_max_ms:.2f} ms]"
+        fig.canvas.manager.set_window_title(f"Inverted MAML: {win_lbl} Temporal ENOB Monitor")
         ax_tl.clear()
         ax_2d.clear()
 
@@ -116,8 +122,8 @@ def main():
                 )
                 seen[st] = True
 
-            ax_tl.plot(t_min, comb, color="#38bdf8", linewidth=1.5, label="ENOB Area ∫[5.0..6.0 ms] (bit·ms)")
-            ax_tl.axhline(8.0, color="#94a3b8", linestyle=":", linewidth=1.0, label="8.0 bit·ms Ref")
+            ax_tl.plot(t_min, comb, color="#38bdf8", linewidth=1.5, label=f"Mean ENOB [{t_min_ms:.2f}..{t_max_ms:.2f} ms] (bits)")
+            ax_tl.axhline(8.0, color="#94a3b8", linestyle=":", linewidth=1.0, label="8.0 bits Ref")
 
             # Phase labels along top
             y_lo = min(comb) - 0.35
@@ -138,10 +144,10 @@ def main():
                 "OFF": "REGLERING OFF (CENTER)",
             }[cur_st]
             ax_tl.set_title(
-                f"5-Strata [5.00..6.00 ms] Temporal Integral Timeline ({len(hist)} pairs) | NOW: {cur_badge}",
+                f"{win_lbl} Temporal Timeline ({len(hist)} pairs) | NOW: {cur_badge}",
                 fontweight="bold",
             )
-            ax_tl.set_ylabel("ENOB Area (bit·ms)")
+            ax_tl.set_ylabel("Mean Combined ENOB (bits)")
             ax_tl.set_xlabel("Elapsed Time (min)")
             ax_tl.grid(True, alpha=0.22)
             ax_tl.legend(loc="lower left", fontsize=8.2, ncol=2, framealpha=0.82)
@@ -158,7 +164,7 @@ def main():
             ax_2d.plot(xs, y_on, "o-", color="#38bdf8", linewidth=2.2, label=f"{k_on} (Frozen Trained Weights, LR=0)")
             ax_2d.plot(xs, y_off, "s--", color="#ef4444", linewidth=2.0, label=f"{k_off} (Reglering OFF / Center)")
             ax_2d.fill_between(xs, y_off, y_on, color="#22c55e", alpha=0.28, label=f"ENOB Area Lift = {area:+.2f} bit·ms (avg {mean_lift:+.2f} b)")
-            ax_2d.set_title(f"2D Temporal Area ENOB Lift: {k_on} vs {k_off} Across [5.00..6.00 ms]", fontweight="bold")
+            ax_2d.set_title(f"2D Temporal Area ENOB Lift: {k_on} vs {k_off} Across [{t_min_ms:.2f}..{t_max_ms:.2f} ms]", fontweight="bold")
             ax_2d.set_xlabel("Snapshot Delay After Refresh (ms)")
             ax_2d.set_ylabel("Combined ENOB (bits)")
             ax_2d.grid(True, alpha=0.25)
@@ -166,7 +172,7 @@ def main():
         else:
             ax_2d.text(
                 0.5, 0.5,
-                "Waiting for P4/P5 or P10/P11 5-Strata Temporal Sweep...",
+                f"Waiting for {win_lbl} 2D Temporal Sweep...",
                 ha="center", va="center", transform=ax_2d.transAxes, color="#cbd5e1",
             )
 

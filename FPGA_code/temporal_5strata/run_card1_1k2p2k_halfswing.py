@@ -69,6 +69,7 @@ def main():
     parser.add_argument("--cooldown-sec", type=float, default=0.0)
     parser.add_argument("--t-min-us", type=int, default=5000)
     parser.add_argument("--t-max-us", type=int, default=6000)
+    parser.add_argument("--num-strata", type=int, default=5)
     parser.add_argument("--blocks", type=int, default=5)
     parser.add_argument("--full-swing", action="store_true", help="Use original 1.0x full-swing M(33) matrices instead of 0.5x half-swing")
     parser.add_argument("--out-json", default="FPGA_code/logs/bit_slicing/card1_1k2p2k_r35_halfswing_5block.json")
@@ -76,7 +77,7 @@ def main():
     cli = parser.parse_args()
 
     ip, port = "192.168.1.50", 5000
-    t_min_us, t_max_us, num_strata = cli.t_min_us, cli.t_max_us, 5
+    t_min_us, t_max_us, num_strata = cli.t_min_us, cli.t_max_us, cli.num_strata
     duty_pct, clamp_lsb = 60.0, 90
     off_s, trn_s, frz_s, m3c_s = 30.0, cli.trn_sec, 60.0, 60.0
     freeze_avg_window = 10
@@ -307,6 +308,9 @@ def main():
                     k_active = int(blk["k"])
                 else:
                     lr_q16, reg_q16, k_active = 0, 0, 1
+                    temporal_profiles[f"{blk['id']}_OFF"] = measure_temporal_profile(
+                        client, W_msb_si, W_lsb_si, M_msb, M_lsb, a_msb, b_msb, a_lsb, b_lsb, eval_delays, samples_per_delay=8
+                    )
 
             if cp["regler"] and not phase_frozen and time_in_p >= trn_s and phase_active_w:
                 win = phase_active_w[-freeze_avg_window:]
@@ -335,13 +339,17 @@ def main():
                     ))
                 phase_m3_centered = True
                 print(f"    --> M3 CENTERED (M8 ONLY, 1 min) @ T={elapsed/60:.2f} min (LR=0)")
+                temporal_profiles[f"{blk['id']}_M3C"] = measure_temporal_profile(
+                    client, W_msb_si, W_lsb_si, M_msb, M_lsb, a_msb, b_msb, a_lsb, b_lsb, eval_delays, samples_per_delay=8
+                )
 
             rm = None
             for _att in range(4):
                 try:
                     drain_udp(client)
                     send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 0))
-                    client.set_w33_matrix(W_msb_si)
+                    if not client.set_w33_matrix(W_msb_si):
+                        raise RuntimeError("SET_W33 MSB ACK missed")
                     rm = execute_strata_beat(client, t_min_us, t_max_us, num_strata, lr_q16, reg_q16, k_active, M_msb, a_msb, b_msb)
                     break
                 except RuntimeError:
@@ -354,7 +362,8 @@ def main():
                 try:
                     drain_udp(client)
                     send_binary_reliable(client, 0x1E, struct.pack("<BB", 4, 1))
-                    client.set_w33_matrix(W_lsb_si)
+                    if not client.set_w33_matrix(W_lsb_si):
+                        raise RuntimeError("SET_W33 LSB ACK missed")
                     rl = execute_strata_beat(client, t_min_us, t_max_us, num_strata, lr_q16, reg_q16, k_active, M_lsb, a_lsb, b_lsb)
                     break
                 except RuntimeError:
@@ -407,6 +416,7 @@ def main():
                 try:
                     with open(live_tmp, "w") as fl:
                         json.dump({
+                            "metadata": {"num_strata": num_strata, "t_min_us": t_min_us, "t_max_us": t_max_us},
                             "temporal_profiles": temporal_profiles,
                             "history": [
                                 {

@@ -56,7 +56,17 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
-#### 🏆 Latest Breakthrough (2026-12-17): Second Independent PCB (Card 1, `1k/1k`) Breaks **`9.378 bit·ms`** in 5/5 Blocks (`r39`) & EasyEDA Production Files Updated to `1k/1k`
+#### 🏆 Latest Milestone (2026-12-18): Straightening `64 mV` of Leaking `100 nF` Analog Memories Across a Doubled 10-Strata `[5.00..7.00 ms]` Window (`r41` Flagship Report)
+- **NEW — `r41` 13-Page Flagship Technical Report (10 Strata `[5.00..7.00 ms]`, Full Per-Stratum `OFF(t)` / `M3C(t)` / `FRZ(t)` Curves, 3D Waterfall, 16-Pulse FWHT-16 FHP, Patent Fig. 5/6 & Oscilloscope, 360-Synapse MSB/LSB Specialization & Quick Start Guide):** [📄 `INVERTED_MAML_CARD1_1K1K_R41_10STRATA_5TO7MS_FLAGSHIP_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD1_1K1K_R41_10STRATA_5TO7MS_FLAGSHIP_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD1_1K1K_R41_10STRATA_5TO7MS_FLAGSHIP_REPORT.md))
+  - Across a doubled **`2.0 ms`** evaluation window (`1/5` of the `10.0 ms` refresh cycle, `320 mV p-p × 2 ms / 10 ms = 64 mV` gate capacitor decay) under `~10–20 °C` spatial transistor-to-transistor thermal delta across the FR-4 PCB (60% heater duty), **linear Layer-2 `M(8)` alone (`M3C`) actually loses 2D area (`12.39 bit·ms` vs `13.36 bit·ms` uncompensated `OFF`)**.
+  - Engaging the full **2-layer analog neural network (`M(3) + Sigmoid(4) + M(8)`)** with its built-in time-coded clock cells (`R6 ClkB1` / `R7 ClkRef`) and **16-pulse (`2×8` FWHT-16) time-separated FHP** re-centers and flattens the entire `2.0 ms` manifold at full analog bandwidth (`LR = 0`) — lifting `B05` 2D temporal area to **`16.13 bit·ms`** (**`+2.77 bit·ms` over `OFF`**, **`+3.74 bit·ms` / `+2.300 bits` pure causal Layer-1 `Δ(M3)`**, peaking at **`9.21–9.48 bits`** at `6.11 ms`, completely unclamped `M(3) ≤ 28`, `M(8) ≤ 47 LSB`, `0 LSB` Refclk drift).
+
+![Card 1 r41 10-Strata [5.00..7.00 ms] 5-Block Timeline & Real Curved OFF(t)/M3C(t)/FRZ(t) 2D Temporal Profile](FPGA_code/temporal_5strata/reports_r41_10strata_5to7ms/fig4_r41_timeline_and_2d_profile.png)
+*Figure: Card 1 (`1k/1k`, 10 strata `[5.00..7.00 ms]`, `2,008` pairs) — zero telemetry spikes and full per-stratum `OFF(t)` vs `M3C(t)` vs `FRZ(t)` curves proving how 2-layer analog technical proprioception straightens `64 mV` of leaking `100 nF` memory decay.*
+
+---
+
+#### 🏆 Breakthrough (2026-12-17): Second Independent PCB (Card 1, `1k/1k`) Breaks **`9.378 bit·ms`** in 5/5 Blocks (`r39`) & EasyEDA Production Files Updated to `1k/1k`
 - **NEW — Card 1 (`1k/1k`) `r39` 8-Page Publication Report (incl. 2 Live 2-Stage Bit-Slicing Vector-Matrix Spot Checks & `1k/1k` vs `1k/2.2k` Verdict):** [📄 `INVERTED_MAML_CARD1_1K1K_R39_C10_9BIT_5BLOCK_REPORT.pdf`](FPGA_code/docs/INVERTED_MAML_CARD1_1K1K_R39_C10_9BIT_5BLOCK_REPORT.pdf) ([Markdown](FPGA_code/docs/INVERTED_MAML_CARD1_1K1K_R39_C10_9BIT_5BLOCK_REPORT.md))
 - **`1k/1k` Symmetric Summing Validated on BOTH Card 1 and Card 2 (Now Updated in EasyEDA):**
   - Upgrading Card 1 from `1kΩ / 2.2kΩ` (`31.25%` compensation authority) to **`1kΩ / 1kΩ` symmetric summing (`50.0%` authority)**—matching Card 2—jumped steady-state warm precision on the **exact same PCB** by **`+3.015 bit·ms`** (from `6.238 bit·ms` hard-clamped at `±90 LSB` in `r38` straight to **`9.253 bit·ms` warm mean** in `r39`, completely unclamped at **`M(3) ≤ 21 LSB`**, **`M(8) ≤ 28 LSB`**, **`0 LSB` Refclk drift**).
