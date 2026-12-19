@@ -102,6 +102,20 @@ Working with analog computing is an act of balancing physics and precision. Very
 * **A Personal Note on Learning & AI Agents (Olle Welin):**
   - *I only work on this a few hours a week in my spare time, and part of the fun is learning how to work effectively with AI coding agents. Mistakes are the single best way to learn new, advanced tools — as long as nobody gets hurt, mistakes are a good thing! Back up, get back up, and keep playing ("Upp igen och lek vidare") is my motto.*
 
+#### ✅ 2026-12-19 (Evening) — Card 1 Hardware Patch Applied: Real 4-Quadrant X-Crossing Achieved on Silicon (`TRIM_REF = 135–138`)
+
+![M(33) Cell (0,0) Real 4-Quadrant X-Crossing at TRIM_REF=135 and 138](FPGA_code/docs/m33_cell00_real_xcross_tref135_138.png)
+
+* **Hardware Patch Performed on Card 1 (by Olle Welin — No New PCB Spin Needed):**
+  1. **Patch Wire to `VT` (`C84`):** Routed a patch wire from **`U2$CBB20.4` pin 14** (`DAC_W_ROW8` / `TRIM_REF`, which also drives `TRIM_REF` via `R1`) to **`C84`** (`VT`, the ColTIA virtual-ground reference node).
+  2. **Disconnected Fixed `3.3V / 2` Reference:** Desoldered **`R148` (`0 Ω`)** so the fixed `+3.3 V / 2` (`1.65 V`) `VREF_OUT` from the Sigmoid block no longer ties to `VT` (the PCB had already been prepared with `R148` to allow adjusting `VT` on ColTIA if needed!).
+  3. **Unlocked Full `0..3.2 V` DAC Swing on `TRIM_REF`:** Desoldered **`R135$CBB20` (`4.7 kΩ` to `3.3 V`)** and **`R136$CBB20` (`51 kΩ` to `GND`)** at the `U2$CBB20.4` pin 12 input, freeing the 8-bit R-2R `CBB8` DAC (`DAC_W_ROW8`) to swing across its full range (`0 → ~0.0 V`, `145 → 1.836 V`, `255 → ~3.2 V`, verified by multimeter).
+* **Firmware Control (`0x1E` subcmd `15`):** Added persistent `TRIM_REF` (`g_dac_row8_code`) control in [`maml_platform.c`](FPGA_code/sw/t120_master/src/maml_platform.c) so T120 holds the chosen `VT` reference across all refresh and probe cycles.
+* **Single-Cell X-Crossing Verification (`M(33) (0, 0)`, `t = 4.5 ms`, `TRIM = +60`, ONE fixed `DC_REF` per test):**
+  - Sweeping `TRIM_REF` immediately moved the crossing point from `X_cross ≈ -275` (`TRIM_REF = 128`, `~1.61 V`) → `X_cross = -120` (`131`, `~1.64 V`) → `X_cross = -52.8` (`134`, `~1.68 V`) → **`X_cross ≈ -15` (`137`, `~1.72 V`)**.
+  - As shown in the figure above at **`TRIM_REF = 135` (`~1.69 V`)** and **`TRIM_REF = 138` (`~1.73 V`)**, all 8 weight lines (`W = -60..+60`) now cleanly **cross each other inside `DAC_2`'s active range** (near `X = -45` at `135` and near `X = 0` at `138`), confirming true 4-quadrant multiplication on physical silicon.
+  - **Next observation visible in the plot:** At `TRIM_REF = 138` (`DC_REF = -6.1 LSB`), the negative-output side clips against the `-67 LSB` bottom rail for `X > +40` (since `ADC(49)` only has ~60 LSB headroom below `0`). Operating slightly lower (e.g. `TRIM_REF = 133–135`) or zooming into `X ∈ [-60, +60]` around the crossing gives clean headroom on both sides.
+
 ---
 
 #### Note: Inverted MAML Outer Loop Status (as of 2026-11-25 — No Model-Agnostic Meta-Learning Tested Yet)

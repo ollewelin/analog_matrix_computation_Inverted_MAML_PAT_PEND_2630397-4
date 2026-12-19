@@ -458,6 +458,7 @@ static uint32_t g_last_udp_cmd_ticks = 0u;
 static uint8_t  g_focus_col          = 0u;
 static uint8_t  g_dac_row7_code      = 128u;  /* DAC2_D_ROW7 (w34[6], TRIM_B1) */
 static uint8_t  g_dac_row8_code      = 128u;  /* DAC2_D_ROW8 (w34[7], TRIM_REF) */
+static uint8_t  g_trim_ref_dac_code  = 128u;  /* Persistent TRIM_REF DAC code (0..255) */
 static uint8_t  g_auto_random_data   = 0u;    /* Autonomous 100 Hz white-noise In-Data generator */
 static uint8_t  g_hw_auto_mode       = 0u;    /* 1 = Pure Verilog 10.000000 ms Autonomous Frame Engine active */
 static uint32_t g_last_hw_frame_seq  = 0u;
@@ -1655,7 +1656,7 @@ static void maml_calibrate_zero_baseline(void) {
     }
     uint8_t d2_mid[6] = {128, 128, 128, 128, 128, 128};
     g_dac_row7_code = 128u;
-    g_dac_row8_code = 128u;
+    g_dac_row8_code = g_trim_ref_dac_code;
     aio_load_dac2(d2_mid);
     memset(g_w_m3_q14, 0, sizeof(g_w_m3_q14));
     memset(g_w_m8_q14, 0, sizeof(g_w_m8_q14));
@@ -2713,7 +2714,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
     /* Measure quiescent column baseline at d2 = 128 (X = 0), w = 0 right after refresh */
     uint8_t d2_mid[6] = {128, 128, 128, 128, 128, 128};
     g_dac_row7_code = 128u;
-    g_dac_row8_code = 128u;
+    g_dac_row8_code = g_trim_ref_dac_code;
     aio_load_dac2(d2_mid);
     maml_probe_charge_column(matrix_id, row, col, 0);
     bsp_uDelay(settle_dly_us);
@@ -2732,7 +2733,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
          * -------------------------------------------------------------------- */
         /* 1. X = 0 (all DAC_2 = 128) at fixed weight W = w_fixed */
         g_dac_row7_code = 128u;
-        g_dac_row8_code = 128u;
+        g_dac_row8_code = g_trim_ref_dac_code;
         aio_load_dac2(d2_mid);
         maml_probe_charge_column(matrix_id, row, col, (int32_t)w_fixed);
         bsp_uDelay(settle_dly_us);
@@ -2741,7 +2742,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
         /* 2. X = +x_amp on probed row (move input UP) at fixed weight W = w_fixed */
         uint8_t d2_pos[6] = {128, 128, 128, 128, 128, 128};
         g_dac_row7_code = 128u;
-        g_dac_row8_code = 128u;
+        g_dac_row8_code = g_trim_ref_dac_code;
         if (row < 6u) {
             d2_pos[row] = off_to_dac_u8(+(int32_t)x_amp);
         } else if (row == 6u) {
@@ -2761,7 +2762,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
         /* 3. X = -x_amp on probed row (move input DOWN) at fixed weight W = w_fixed */
         uint8_t d2_neg[6] = {128, 128, 128, 128, 128, 128};
         g_dac_row7_code = 128u;
-        g_dac_row8_code = 128u;
+        g_dac_row8_code = g_trim_ref_dac_code;
         if (row < 6u) {
             d2_neg[row] = off_to_dac_u8(-(int32_t)x_amp);
         } else if (row == 6u) {
@@ -2786,7 +2787,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
                 g_dac_row8_code = off_to_dac_u8(+(int32_t)x_amp);
             } else {
                 g_dac_row7_code = (row == 6u) ? off_to_dac_u8(+(int32_t)x_amp) : 128u;
-                g_dac_row8_code = (row == 7u) ? off_to_dac_u8(+(int32_t)x_amp) : 128u;
+                g_dac_row8_code = (row == 7u) ? off_to_dac_u8(+(int32_t)x_amp) : g_trim_ref_dac_code;
             }
             aio_load_dac2(d2_pos);
             maml_refresh_all_columns();
@@ -2795,7 +2796,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
             aio_trigger_settled_adc_read(g_tel.adc45_sig, g_tel.adc49_sig);
         } else {
             g_dac_row7_code = 128u;
-            g_dac_row8_code = 128u;
+            g_dac_row8_code = g_trim_ref_dac_code;
             aio_load_dac2(d2_mid);
             memcpy(g_w_m3_q14,  saved_m3,  sizeof(saved_m3));
             memcpy(g_w_m8_q14,  saved_m8,  sizeof(saved_m8));
@@ -2810,7 +2811,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
          * -------------------------------------------------------------------- */
         uint8_t d2[6] = {128, 128, 128, 128, 128, 128};
         g_dac_row7_code = 128u;
-        g_dac_row8_code = 128u;
+        g_dac_row8_code = g_trim_ref_dac_code;
         if (row < 6u) {
             d2[row] = off_to_dac_u8(+(int32_t)x_amp);
         } else if (row == 6u) {
@@ -2841,7 +2842,7 @@ static uint16_t maml_probe_single_cell(uint8_t matrix_id, uint8_t row, uint8_t c
 
         /* Restore weights after probing */
         g_dac_row7_code = 128u;
-        g_dac_row8_code = 128u;
+        g_dac_row8_code = g_trim_ref_dac_code;
         aio_load_dac2(d2_mid);
         memcpy(g_w_m3_q14,  saved_m3,  sizeof(saved_m3));
         memcpy(g_w_m8_q14,  saved_m8,  sizeof(saved_m8));
@@ -3229,7 +3230,7 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     /* Center In-Data rows back to 128 (0.0 V differential) */
                     uint8_t d2_mid[6] = {128, 128, 128, 128, 128, 128};
                     g_dac_row7_code = 128u;
-                    g_dac_row8_code = 128u;
+                    g_dac_row8_code = g_trim_ref_dac_code;
                     aio_load_dac2(d2_mid);
                 }
             }
@@ -3513,6 +3514,11 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     g_m3_r6_train_mask = req[6] & 0x3Fu;
                     g_m3_r7_train_mask = req[7] & 0x3Fu;
                     g_m8_r6_train_mask = req[8] & 0x3Fu;
+                } else if (subcmd == 15 && req_len >= 7) {
+                    /* Set persistent TRIM_REF DAC code (0..255, w34[7]) and apply immediately */
+                    g_trim_ref_dac_code = req[6];
+                    g_dac_row8_code     = g_trim_ref_dac_code;
+                    maml_refresh_all_columns();
                 }
             }
             t20_sync_heater_and_wdog();
