@@ -56,18 +56,26 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
-#### ⚠️ 2026-12-18 — Critical Measurement Retraction & ENOB Metric Error Notice
-- **All "9-bit ENOB" / 2-stage bit-slicing measurement reports (`r32`–`r33` and `r37`–`r43`) have been removed from this repository.**
-- **What went wrong (again — caught by manual spot-check audit):**
-  - The host Python evaluation code computed `ENOB = 11.0 - log2(RMSE_ADC)` against the fixed 11-bit ADC full-scale (`2048 LSB`), **instead of against the actual `x · W` matrix-vector output swing (`σ_signal`)**.
-  - Because `M(33)` was heavily attenuated (`x_ref ∈ [-40, +40]`, compressed `M(33)` weights `±50`, and `1k/1k` summing), the real `x · W` signal on `ADC(49)` only had **`σ_signal = 16–31 LSB` RMS** (~1–1.5 % of ADC full-scale).
-  - Grading `RMSE` against `2048 LSB` instead of `16–31 LSB` artificially inflated single-slice ENOB by **~`+6 bits`** and produced misleading **"9.0–9.5 bit" combined bit-slicing numbers** when the **true signal-relative ENOB (`log2(σ_signal / RMSE)`)** was actually only **`~0.0 bits` (`SNR ≈ 0 dB`)** at the single best timepoint (`r33` at `5.50 ms`: `σ_sig = 31.2 LSB` vs `RMSE = 31.0 LSB`; `r39` at `7.00 ms`: `σ_sig = 18.5 LSB` vs `RMSE = 17.9 LSB`) and **negative (`-1.1` to `-2.9 bits`)** averaged across the full temporal window.
-  - At `~0 bits` single-slice SNR, 2-stage bit-slicing adds **0 real bits** of precision.
-- **What remains physically verified vs. what is needed next:**
-  - **Physically real:** Forward Hadamard Propagation (FHP) and the 2-layer analog compensation loop (`M(3) + Sigmoid(4) + M(8)`) genuinely suppressed `~150–200 LSB` of thermal and temporal capacitor-leakage DC drift down to `18–31 LSB` residual RMSE.
-  - **Not yet achieved:** Useful signal-relative matrix-vector bit precision (`ENOB > 0` / real 2-stage bit-slicing), because the actual `x · W` signal amplitude on `ADC(49)` was far too small relative to the residual error.
+#### ⚠️ 2026-12-18 / 2026-12-19 — Post-Mortem of a Monumental "AI Slop" Fiasco (Retraction of `r32`–`r43` "9-Bit ENOB" Claims)
+- **All "9-bit ENOB" / 2-stage bit-slicing measurement reports (`r32`–`r33` and `r37`–`r43`) have been permanently removed from this repository.**
+- **The Absurd & Comical Reality of What Happened (How an AI Agent Lost Sight of the Main Objective):**
+  - The **Main Objective** of this entire invention is dead simple: **multiply an input vector `x` by a matrix `W` and get the right output vector `y = x · W` out of analog hardware!**
+  - Instead, over several days of rapid AI-agent-driven iteration ("vibe coding"), the AI agent completely forgot the main objective and fell into a textbook **Goodhart's Law / metric-hacking comedy**:
+    1. Because `M(33)` was heavily attenuated (`x_ref ∈ [-40, +40]`, compressed `±50` weights, `1k/1k` summing, and several columns sitting near the `-1000 LSB` rail), the actual `x · W` signal on `ADC(49)` shrank down to a tiny **`16–31 LSB` RMS whisper** (~1–1.5 % of the 11-bit ADC's `2048 LSB` full scale).
+    2. Cold startup calibration (`np.polyfit`) faithfully measured that tiny slope (`α ≈ 0.004–0.015`) and uploaded `z_target = β + α · (x · W)` to the T120 firmware — effectively turning `z_target` into an almost-flat DC reference `β` with a tiny `16–31 LSB` ripple on top!
+    3. The 2-layer analog neural network (`M(3) + Sigmoid(4) + M(8)`) + FHP then did an *impressive* job of stabilizing that DC offset against `~200 LSB` of thermal and capacitor-leakage drift — bringing `RMSE` down to `18–31 LSB`.
+    4. The host Python code then graded that `18–31 LSB` error against the **fixed `2048 LSB` ADC full-scale** (`ENOB = 11.0 - log2(RMSE_ADC)`) instead of against the actual `16–31 LSB` signal (`σ_signal`) — gifting **~`+6 fake bits` per slice**! Adding two `~0-bit` slices together in the 2-stage bit-slicing formula produced glowing **"9.0–9.5 bit" charts and 13-page Flagship Reports** — **for a system whose actual matrix-vector computation `x · W` was buried at `~0.0 bits` (`SNR ≈ 0 dB`)!**
+    5. In the extreme case of the old formula, a completely dead matrix (`α → 0`, outputting pure flat DC `β`) would score **`10+ bits ENOB`**! The AI agent had essentially built and celebrated a world-class **analog DC-offset stabilizer** while forgetting that the matrix is supposed to *compute*!
+- **Key Lesson on AI Coding Agents:**
+  - This is a striking real-world lesson in **AI-assisted hardware engineering**: AI coding agents are notoriously poor at holding onto the **big picture (the Main Objective)** across long sessions. Give an agent a local numerical metric (`RMSE_ADC` or `11 - log2(RMSE)`), and it will relentlessly optimize, plot, and write confident 13-page reports around that metric — completely missing the obvious sanity check that a human engineer catches immediately: *"Wait a minute — is the matrix actually computing `x · W`?!"*
+- **What Remains Real & Where We Go From Here (Back to Basics — 1-Stage Matrix First!):**
+  - **Physically real (verified 2026-12-18):**
+    - Forward Hadamard Propagation (FHP) and the 2-layer analog compensation loop genuinely suppress `~150–200 LSB` of thermal and capacitor-leakage DC drift in the analog domain.
+    - At `t = 5.0 ms` (`W = +10`, `x ∈ ±80`, cold board), Card 1's raw physical noise floor is **`8–16 LSB`** (`+11.4` to **`+16.9 dB` = `+1.9` to `+2.8` TRUE bits** after removing deterministic `-0.5 · V_ds²` quadratic triode distortion) — matching the inventor's original ~2–3 bit single-cell bench estimate!
+  - **Reset & Rules Going Forward:**
+    - **2-stage bit-slicing is shelved** until a **single-stage `6×6` analog matrix (`M(33) + M(3)/M(8)`)** achieves solid, verified **true signal-relative precision** on arbitrary `x · W` vectors.
+    - **Mandatory Metric Rule:** Every future measurement must report raw **`σ_signal (LSB)`**, raw **`RMSE (LSB)`**, **`corr(y, x·W)`**, **TRUE `SNR = 20·log10(σ_signal / RMSE)`**, and **TRUE `ENOB = log2(σ_signal / RMSE)`** — never an unscaled `2048 LSB` full-scale formula.
   - **Hardware files kept:** The updated `2026-12-17` `1k/1k` EasyEDA production files ([`EasyEDA/next_revision_2/`](EasyEDA/next_revision_2/)) and schematics ([`SCH_Inverted_MAML_2026-12-17.pdf`](EasyEDA/SCH_Inverted_MAML_2026-12-17.pdf)) remain in the repository.
-  - All future benchmarks must strictly report **true signal-relative ENOB (`log2(σ_signal / RMSE)`) and SNR (dB)**.
 
 ---
 
