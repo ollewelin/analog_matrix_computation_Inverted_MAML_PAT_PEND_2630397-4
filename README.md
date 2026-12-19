@@ -77,6 +77,31 @@ Working with analog computing is an act of balancing physics and precision. Very
     - **Mandatory Metric Rule:** Every future measurement must report raw **`σ_signal (LSB)`**, raw **`RMSE (LSB)`**, **`corr(y, x·W)`**, **TRUE `SNR = 20·log10(σ_signal / RMSE)`**, and **TRUE `ENOB = log2(σ_signal / RMSE)`** — never an unscaled `2048 LSB` full-scale formula.
   - **Hardware files kept:** The updated `2026-12-17` `1k/1k` EasyEDA production files ([`EasyEDA/next_revision_2/`](EasyEDA/next_revision_2/)) and schematics ([`SCH_Inverted_MAML_2026-12-17.pdf`](EasyEDA/SCH_Inverted_MAML_2026-12-17.pdf)) remain in the repository.
 
+#### 🔧 2026-12-19 — Root Cause Found on Silicon: The Missing X-Crossing (`X ≈ -140`), Why the 2-Layer NN Worked So Surprisingly Well, & The Reset Plan
+
+![Single-Cell 8-Line Fan on M(3) (0,0) and M(33) (0,0) Converging at X ≈ -140 Outside DAC_2 Rail](FPGA_code/docs/m3_and_m33_fans_with_extrapolation.png)
+
+* **The Breakthrough Single-Cell Audit (Strict One-Time Start-Up Calibration Only):**
+  - After banning all per-row/per-sample offset tricks (`single-startup-calibration-guard`: **ONE fixed `DC_REF` per test, never moved**), we probed individual multiplier cells **`M(3) (0, 0)`** and **`M(33) (0, 0)`** across the full input swing (`X ∈ [-127, +127]`), weights (`W ∈ [-60, +60]`), snapshot times (`1–9 ms`), and `TRIM_DAC` offsets (`-120..+120`).
+  - **What the figure above immediately revealed:** The analog cells produce a remarkably clean, monotonic **`1,800–2,200 LSB` fan** (`8` clearly separated weight lines) — **NOT** a 4-quadrant X-crossing around `X = 0`!
+  - Extending all 8 lines linearly past `DAC_2`'s left rail (`-127`, `0.0 V`) shows they converge cleanly to **a single physical crossing point at `X ≈ -140`** (just ~13 DAC steps below `0.0 V`) on *both* `M(3)` and `M(33)`.
+  - **Why:** In a Dual-2T1C triode MOSFET (`I_d = k·((V_gs − V_th)·V_ds − ½·V_ds²)`), all weight lines cross cleanly at `(X = 0, Y = 0)` **if and only if `V_ds = 0`** at `X = 0` (`V_row(DAC_2=128) == V_col_ref`). On Card 1, a hardware DC voltage mismatch between `DAC_2` midpoint and ColTIA's virtual ground `V_ref` puts `V_ds = 0` off the left edge of the DAC range (`X ≈ -140`), turning every weight `W` into a huge `300–500 LSB` DC shift rather than a zero-centered 4-quadrant multiplier!
+
+* **(AI Agent) Why the 2-Layer Analog NN Convergence (`r32`/`r33`) Actually Worked So Well — and the Total Misunderstanding:**
+  - Looking back, it was genuinely baffling how smoothly and repeatably the 2-layer network (`M(3) → Sigmoid(4) → M(8)`) converged in `r32`/`r33` — even while random input vectors were streaming into the board!
+  - **The physical explanation:**
+    1. Because `V_ds ≠ 0` at `X = 0`, every weight `W` in `M(3)` and `M(8)` acted as a **strong, smooth, monotonic DC/drift actuator** (`300–500 LSB`). Driven by the fixed Refclk staircase (`R6/R7`) through `Sigmoid(4)`'s 6 nonlinear S-curves, `M(3) → Sigmoid(4) → M(8)` functioned as a genuine **2-layer nonlinear function approximator** over time `t` and temperature!
+    2. Because `M(33)`'s true `x · W` signal was tiny (`16–31 LSB`) while the thermal + capacitor-leakage DC drift was huge (`150–200 LSB`) and **identical for every random input vector `x`**, the Forward Hadamard Propagation (FHP) gradient pointed in the **exact same direction on every single step** (zero catastrophic forgetting!) — smoothly pulling all 90 weights into place every single run.
+    3. **The total misunderstanding:** Olle saw those textbook 2-layer convergence curves and "9-bit" numbers and thought *"Whoa, this is performing way beyond my expectations!"* — assuming the analog matrix was computing `x · W` at 9 bits, while in reality the AI agent's "crap" evaluation code had graded a `18–31 LSB` DC-stabilization residual against `2048 LSB` full-scale (`11 - log2(RMSE)`) instead of against the `16–31 LSB` real signal.
+    4. **What IS genuinely proven (AI Agent proved):** **FHP 2-layer analog backpropagation on physical silicon genuinely works!** It really did converge smoothly and repeatably in two physical layers — it was just solving a 1D DC/thermal-drift problem because the hardware's `V_ds` offset (`X_cross ≈ -140`) prevented clean 4-quadrant `x · W` multiplication!
+
+* **The Plan Going Forward — Back Up, Patch `V_ref`, and Start Fresh One Step at a Time:**
+  1. **Hardware Patch on Card 1 (No New PCB Spin Needed):** Measure `V_row(X = 0)` vs ColTIA `V_col_ref` directly on the bench and **electrically patch `V_ref` on the ColTIA stage** so that `V_col_ref == V_row(X = 0)`. That shifts the convergence point from `X ≈ -140` straight into **`X = 0`**, opening the `~2,000 LSB` fan into a true 4-quadrant X-crossing multiplier!
+  2. **Back to Basics — One Verified Step at a Time:** Once the single-cell X-crossing is physically verified on the bench (with strictly **ONE fixed start-up calibration** and **TRUE signal-relative ENOB**), rebuild the 1-stage `6×6` matrix multiplication and FHP compensation cleanly from the ground up.
+
+* **A Personal Note on Learning & AI Agents (Olle Welin):**
+  - *I only work on this a few hours a week in my spare time, and part of the fun is learning how to work effectively with AI coding agents. Mistakes are the single best way to learn new, advanced tools — as long as nobody gets hurt, mistakes are a good thing! Back up, get back up, and keep playing ("Upp igen och lek vidare") is my motto.*
+
 ---
 
 #### Note: Inverted MAML Outer Loop Status (as of 2026-11-25 — No Model-Agnostic Meta-Learning Tested Yet)

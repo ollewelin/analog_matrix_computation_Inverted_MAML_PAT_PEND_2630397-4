@@ -1699,6 +1699,152 @@ static void maml_calibrate_zero_baseline(void) {
 }
 
 /* ============================================================================
+ * [2026-12-19] Verified 1/100 Hardware Truth Spot-Check & Multi-Vector Calib
+ *   - Eliminates the single-point DC calibration & tiny-alpha target trap.
+ *   - Runs N fresh random COLOR_WHITE vectors on uncompensated M(33) inside
+ *     T120 to measure per-column gain & DC offset, enforcing a hard minimum
+ *     gain floor (and optional common scalar gain across all 6 columns).
+ *   - Latches a synchronized (x_ref, z_target, adc49_sig, sig_var, loss_var)
+ *     truth snapshot every 100 batch steps (plus epoch 1) for independent audit.
+ * ============================================================================ */
+typedef struct __attribute__((packed)) {
+    uint32_t magic;            /* MAML_MAGIC (0x4D414D4Cu) for UDP header compatibility */
+    uint8_t  msg_type;         /* 0x91u = VERIFIED SPOT-CHECK TRUTH PACKET */
+    uint8_t  common_gain_mode; /* 1 = common scalar alpha across 6 cols, 0 = per-col */
+    uint16_t delay_us;         /* stratum delay_us of snapped vector */
+    uint32_t epoch;            /* outer_loop_epoch when snapped */
+    uint32_t sig_var_6col;     /* batch mean sum_j (z_target[j] - beta[j])^2 */
+    uint32_t loss_var_6col;    /* batch mean sum_j (adc49[j] - z_target[j])^2 */
+    int32_t  alpha_q16[6];     /* active target gain Q16 per column */
+    int16_t  beta[6];          /* active target DC offset per column */
+    int16_t  x_ref[6];         /* exact input vector sent to DAC_2 */
+    int16_t  z_target[6];      /* exact digital truth beta + alpha*(x_ref @ W_m33) */
+    int16_t  adc49_sig[6];     /* exact physical ADC(49) output on that same pulse */
+} maml_spot_truth_t;
+
+static maml_spot_truth_t g_spot_100;
+static uint8_t  g_calib_common_gain_mode = 1u;
+static uint32_t g_last_sig_var_6col      = 0u;
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;            /* MAML_MAGIC */
+    uint8_t  msg_type;         /* 0x92u = LOCAL 10-SAMPLE BEST CHECKPOINT */
+    uint8_t  anchor_l2_en;     /* 1 = L2 pulls toward g_best instead of W_null */
+    uint8_t  best_valid;       /* 1 once >= 10 training steps completed */
+    uint8_t  pad;
+    uint32_t best_seq;         /* Increments every time 10-step loss improves */
+    uint32_t best_epoch;       /* outer_loop_epoch of best checkpoint */
+    uint32_t best_loss_10;     /* Best 10-step mean loss_var_6col */
+    uint32_t best_sig_10;      /* Corresponding 10-step mean sig_var_6col */
+    int8_t   w_m3[8][6];       /* Best M3 weights (DAC LSB) */
+    int8_t   w_m8[7][6];       /* Best M8 weights (DAC LSB) */
+} maml_best_ckpt_t;
+
+static int16_t  g_best_m3_q14[8][6];
+static int16_t  g_best_m8_q14[7][6];
+static uint8_t  g_anchor_l2_en   = 0u;
+static uint8_t  g_best_valid     = 0u;
+static uint32_t g_best_seq       = 0u;
+static uint32_t g_best_epoch     = 0u;
+static uint32_t g_best_loss_10   = 0xFFFFFFFFu;
+static uint32_t g_best_sig_10    = 0u;
+static uint64_t g_win10_loss_acc = 0u;
+static uint64_t g_win10_sig_acc  = 0u;
+static uint8_t  g_win10_cnt      = 0u;
+
+static void maml_calibrate_multivector_gain_offset(uint16_t delay_us, uint8_t n_vecs,
+                                                   uint8_t common_gain_mode,
+                                                   int32_t min_alpha_q16) {
+    if (delay_us < 500u || delay_us > 9500u) delay_us = 5000u;
+    if (n_vecs < 16u)  n_vecs = 16u;
+    if (n_vecs > 128u) n_vecs = 128u;
+    if (min_alpha_q16 < 256) min_alpha_q16 = 1024; /* >= 0.0156 floor: never collapse to flat DC! */
+
+    /* Temporarily zero M(8) so we calibrate the uncompensated physical M(33) matrix */
+    int16_t saved_m8[7][6];
+    memcpy(saved_m8, g_w_m8_q14, sizeof(saved_m8));
+    memset(g_w_m8_q14, 0, sizeof(g_w_m8_q14));
+    maml_sync_shadow_bytes();
+
+    int64_t sum_acc[6]  = {0};
+    int64_t sum_y[6]    = {0};
+    int64_t sum_acc2[6] = {0};
+    int64_t sum_accy[6] = {0};
+
+    uint8_t saved_color = g_color_mode;
+    g_color_mode = COLOR_WHITE;
+
+    for (uint8_t k = 0; k < n_vecs; k++) {
+        maml_hw_wait_idle_window();
+        maml_generate_new_white_noise_ref();
+        t20_sync_heater_and_wdog();
+        if (g_hw_auto_mode) {
+            maml_hw_wait_next_frame(delay_us);
+        } else {
+            maml_wait_10ms_refresh_tick();
+            bsp_uDelay(delay_us);
+            t20_hadamard_tristate_center();
+            bsp_uDelay(10);
+        }
+        int16_t a45[6], a49[6];
+        aio_trigger_settled_adc_read(a45, a49);
+        for (int j = 0; j < 6; j++) {
+            int64_t acc = 0;
+            for (int i = 0; i < 6; i++) {
+                acc += (int64_t)g_tel.w_m33[i][j] * (int64_t)g_tel.x_ref[i];
+            }
+            int64_t y = (int64_t)a49[j];
+            sum_acc[j]  += acc;
+            sum_y[j]    += y;
+            sum_acc2[j] += acc * acc;
+            sum_accy[j] += acc * y;
+        }
+    }
+
+    g_color_mode = saved_color;
+    int64_t N = (int64_t)n_vecs;
+    int32_t alpha_meas[6];
+    int64_t mean_acc[6];
+    int64_t mean_y[6];
+    int64_t alpha_pos_sum = 0;
+
+    for (int j = 0; j < 6; j++) {
+        mean_acc[j] = sum_acc[j] / N;
+        mean_y[j]   = sum_y[j]   / N;
+        int64_t var_x = N * sum_acc2[j] - sum_acc[j] * sum_acc[j];
+        int64_t cov_xy = N * sum_accy[j] - sum_acc[j] * sum_y[j];
+        if (var_x > 0) {
+            alpha_meas[j] = (int32_t)((cov_xy << 16) / var_x);
+        } else {
+            alpha_meas[j] = min_alpha_q16;
+        }
+        if (alpha_meas[j] > 0) alpha_pos_sum += (int64_t)alpha_meas[j];
+    }
+
+    int32_t alpha_common = (int32_t)(alpha_pos_sum / 6);
+    if (alpha_common < min_alpha_q16) alpha_common = min_alpha_q16;
+
+    uint8_t sid = g_active_slice_id & 1u;
+    for (int j = 0; j < 6; j++) {
+        int32_t a_use = common_gain_mode ? alpha_common :
+                        ((alpha_meas[j] >= min_alpha_q16) ? alpha_meas[j] : min_alpha_q16);
+        int64_t prod = (int64_t)a_use * mean_acc[j];
+        int32_t b_use = (int32_t)(mean_y[j] - ((prod + (prod >= 0 ? 32768LL : -32768LL)) >> 16));
+        if (b_use > 2047)  b_use = 2047;
+        if (b_use < -2048) b_use = -2048;
+        g_slice_alpha_q16[sid][j] = a_use;
+        g_slice_beta[sid][j]      = (int16_t)b_use;
+    }
+    g_slice_ab_enabled[sid]  = 1u;
+    g_calib_common_gain_mode = common_gain_mode ? 1u : 0u;
+
+    /* Restore M(8) weights and recompute z_target with the new verified gain & offset */
+    memcpy(g_w_m8_q14, saved_m8, sizeof(saved_m8));
+    maml_recompute_z_target();
+    maml_sync_shadow_bytes();
+}
+
+/* ============================================================================
  * Platform Initialization
  * ============================================================================ */
 void maml_platform_init(void) {
@@ -2056,6 +2202,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
     uint32_t period_ticks  = g_refresh_period_us * 50u;
     int16_t gm3[8][6], gm8[7][6];
     uint64_t loss_accum = 0;
+    uint64_t sig_var_accum = 0;
+    uint16_t last_dly_us = t_min_us;
 
     for (uint8_t vi = 0; vi < k_batch; vi++) {
         /* Generate fresh arbitrary white-noise vector for this batch member
@@ -2094,8 +2242,20 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
             }
 
             /* Measure and extract gradients on physical silicon while holding x_ref constant! */
+            last_dly_us = dly_us;
             maml_measure_and_extract_gradients(si, gm3, gm8);
             loss_accum += (uint64_t)g_tel.loss_total_milli;
+            {
+                uint8_t sid = g_active_slice_id & 1u;
+                uint64_t sv = 0;
+                for (int c = 0; c < 6; c++) {
+                    int32_t b_ref = g_slice_ab_enabled[sid] ? (int32_t)g_slice_beta[sid][c]
+                                                            : (int32_t)g_adc49_zero_cal[c];
+                    int32_t ds = (int32_t)g_tel.z_target[c] - b_ref;
+                    sv += (uint64_t)((int64_t)ds * (int64_t)ds);
+                }
+                sig_var_accum += sv;
+            }
             batch_clip_mask |= g_col_clip_mask;
 
             /* ColTIA Saturation Guard (Rule 2):
@@ -2173,7 +2333,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                     if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
                     if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
                     g_vel_m3_q14[r][c] /= 2;
-                    int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - maml_wnull_m3_q14(r, c)) *
+                    int32_t target_m3 = (g_anchor_l2_en && g_best_valid) ? (int32_t)g_best_m3_q14[r][c] : maml_wnull_m3_q14(r, c);
+                    int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - target_m3) *
                                                reg_r, 16);
                     int32_t w_next = (int32_t)g_w_m3_q14[r][c] - decay;
                     g_w_m3_q14[r][c] = (r < 6) ? sat_comp_m3_q14(w_next) : sat_comp_w_q14(w_next);
@@ -2185,7 +2346,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                 for (int c = 0; c < 6; c++) {
                     if (r == 6 && !((g_m8_r6_train_mask >> c) & 1u)) continue;
                     g_vel_m8_q14[r][c] /= 2;
-                    int32_t decay = rshift_rne(((int32_t)g_w_m8_q14[r][c] - maml_wnull_m8_q14(r, c)) *
+                    int32_t target_m8 = (g_anchor_l2_en && g_best_valid) ? (int32_t)g_best_m8_q14[r][c] : maml_wnull_m8_q14(r, c);
+                    int32_t decay = rshift_rne(((int32_t)g_w_m8_q14[r][c] - target_m8) *
                                                reg_r, 16);
                     g_w_m8_q14[r][c] = sat_comp_w_q14((int32_t)g_w_m8_q14[r][c] - decay);
                     g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
@@ -2207,7 +2369,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                 for (int c = 0; c < 6; c++) {
                     if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
                     if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
-                    int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - maml_wnull_m3_q14(r, c)) *
+                    int32_t target_m3 = (g_anchor_l2_en && g_best_valid) ? (int32_t)g_best_m3_q14[r][c] : maml_wnull_m3_q14(r, c);
+                    int32_t decay = rshift_rne(((int32_t)g_w_m3_q14[r][c] - target_m3) *
                                                reg_r, 16);
                     int32_t w_next = (int32_t)g_w_m3_q14[r][c] - decay;
                     g_w_m3_q14[r][c] = (r < 6) ? sat_comp_m3_q14(w_next) : sat_comp_w_q14(w_next);
@@ -2218,7 +2381,8 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                 int32_t reg_r = (int32_t)((r < 6) ? reg_m8_q16 : reg_bias_q16);
                 for (int c = 0; c < 6; c++) {
                     if (r == 6 && !((g_m8_r6_train_mask >> c) & 1u)) continue;
-                    int32_t decay = rshift_rne(((int32_t)g_w_m8_q14[r][c] - maml_wnull_m8_q14(r, c)) *
+                    int32_t target_m8 = (g_anchor_l2_en && g_best_valid) ? (int32_t)g_best_m8_q14[r][c] : maml_wnull_m8_q14(r, c);
+                    int32_t decay = rshift_rne(((int32_t)g_w_m8_q14[r][c] - target_m8) *
                                                reg_r, 16);
                     g_w_m8_q14[r][c] = sat_comp_w_q14((int32_t)g_w_m8_q14[r][c] - decay);
                     g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
@@ -2227,9 +2391,52 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
         }
     }
 
-    /* Record average batch training loss */
+    /* Record average batch training loss & true signal variance */
     g_tel.loss_total_milli = (uint32_t)(loss_accum / (uint64_t)total_samples);
+    g_last_sig_var_6col    = (uint32_t)(sig_var_accum / (uint64_t)total_samples);
     g_tel.outer_loop_epoch++;
+
+    /* Local 10-sample best-weights checkpoint (only during active training g_lr_inner_q16 > 0) */
+    if (g_lr_inner_q16 > 0u) {
+        g_win10_loss_acc += (uint64_t)g_tel.loss_total_milli;
+        g_win10_sig_acc  += (uint64_t)g_last_sig_var_6col;
+        g_win10_cnt++;
+        if (g_win10_cnt >= 10u) {
+            uint32_t mean_loss_10 = (uint32_t)(g_win10_loss_acc / 10u);
+            uint32_t mean_sig_10  = (uint32_t)(g_win10_sig_acc / 10u);
+            if (!g_best_valid || mean_loss_10 < g_best_loss_10) {
+                g_best_valid   = 1u;
+                g_best_seq++;
+                g_best_epoch   = g_tel.outer_loop_epoch;
+                g_best_loss_10 = mean_loss_10;
+                g_best_sig_10  = mean_sig_10;
+                memcpy(g_best_m3_q14, g_w_m3_q14, sizeof(g_best_m3_q14));
+                memcpy(g_best_m8_q14, g_w_m8_q14, sizeof(g_best_m8_q14));
+            }
+            g_win10_loss_acc = 0u;
+            g_win10_sig_acc  = 0u;
+            g_win10_cnt      = 0u;
+        }
+    }
+
+    /* Latch synchronized 1/100 hardware truth spot-check (and epoch 1) for independent audit */
+    if (g_tel.outer_loop_epoch == 1u || (g_tel.outer_loop_epoch % 100u) == 0u || g_spot_100.magic != MAML_MAGIC) {
+        uint8_t sid = g_active_slice_id & 1u;
+        g_spot_100.magic            = MAML_MAGIC;
+        g_spot_100.msg_type         = 0x91u;
+        g_spot_100.common_gain_mode = g_calib_common_gain_mode;
+        g_spot_100.delay_us         = last_dly_us;
+        g_spot_100.epoch            = g_tel.outer_loop_epoch;
+        g_spot_100.sig_var_6col     = g_last_sig_var_6col;
+        g_spot_100.loss_var_6col    = g_tel.loss_total_milli;
+        for (int c = 0; c < 6; c++) {
+            g_spot_100.alpha_q16[c] = g_slice_ab_enabled[sid] ? g_slice_alpha_q16[sid][c] : ((int32_t)g_target_gain_q8 << 8);
+            g_spot_100.beta[c]      = g_slice_ab_enabled[sid] ? g_slice_beta[sid][c]      : g_adc49_zero_cal[c];
+            g_spot_100.x_ref[c]     = g_tel.x_ref[c];
+            g_spot_100.z_target[c]  = g_tel.z_target[c];
+            g_spot_100.adc49_sig[c] = g_tel.adc49_sig[c];
+        }
+    }
     maml_sync_shadow_bytes();
 }
 
@@ -3226,6 +3433,86 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     if (sh > 10u) sh = 10u;
                     g_m3_grad_shift = sh;
                     g_reg_m3_scale_q8 = (uint16_t)req[7] | ((uint16_t)req[8] << 8);
+                } else if (subcmd == 10) {
+                    /* On-chip multi-vector gain & DC offset calibration:
+                     *   req[6]    = n_vecs (default 64)
+                     *   req[7..8] = delay_us (uint16 LE, default 5000)
+                     *   req[9]    = common_gain_mode (1=common scalar alpha, 0=per-col, default 1)
+                     *   req[10..11] = min_alpha_q16 (uint16 LE, default 1024 = 0.0156) */
+                    uint8_t  n_vecs = (req_len >= 7 && req[6] >= 16u) ? req[6] : 64u;
+                    uint16_t d_us   = (req_len >= 9) ? ((uint16_t)req[7] | ((uint16_t)req[8] << 8)) : 5000u;
+                    uint8_t  cgm    = (req_len >= 10) ? req[9] : 1u;
+                    int32_t  min_a  = (req_len >= 12) ? (int32_t)((uint16_t)req[10] | ((uint16_t)req[11] << 8)) : 1024;
+                    maml_calibrate_multivector_gain_offset(d_us, n_vecs, cgm, min_a);
+                } else if (subcmd == 11) {
+                    /* Read back synchronized 1/100 verified hardware truth spot-check & active alpha/beta (92 bytes) */
+                    if (resp_max >= sizeof(g_spot_100)) {
+                        uint8_t sid = g_active_slice_id & 1u;
+                        g_spot_100.magic            = MAML_MAGIC;
+                        g_spot_100.msg_type         = 0x91u;
+                        g_spot_100.common_gain_mode = g_calib_common_gain_mode;
+                        for (int c = 0; c < 6; c++) {
+                            g_spot_100.alpha_q16[c] = g_slice_ab_enabled[sid] ? g_slice_alpha_q16[sid][c] : ((int32_t)g_target_gain_q8 << 8);
+                            g_spot_100.beta[c]      = g_slice_ab_enabled[sid] ? g_slice_beta[sid][c]      : g_adc49_zero_cal[c];
+                        }
+                        memcpy(resp_buf, &g_spot_100, sizeof(g_spot_100));
+                        return (uint16_t)sizeof(g_spot_100);
+                    }
+                } else if (subcmd == 12) {
+                    /* Configure/reset/restore local 10-sample best checkpoint & Anchor-L2:
+                     *   req[6] = action (0=reset+set anchor, 1=restore best weights, 2=set anchor only)
+                     *   req[7] = anchor_l2_en (0 or 1) */
+                    uint8_t act = (req_len >= 7) ? req[6] : 0u;
+                    if (act == 0u) {
+                        g_best_valid     = 0u;
+                        g_best_seq       = 0u;
+                        g_best_epoch     = 0u;
+                        g_best_loss_10   = 0xFFFFFFFFu;
+                        g_best_sig_10    = 0u;
+                        g_win10_loss_acc = 0u;
+                        g_win10_sig_acc  = 0u;
+                        g_win10_cnt      = 0u;
+                        g_anchor_l2_en   = (req_len >= 8 && req[7]) ? 1u : 0u;
+                    } else if (act == 1u && g_best_valid) {
+                        memcpy(g_w_m3_q14,  g_best_m3_q14, sizeof(g_w_m3_q14));
+                        memcpy(g_w0_m3_q14, g_best_m3_q14, sizeof(g_w0_m3_q14));
+                        memcpy(g_w_m8_q14,  g_best_m8_q14, sizeof(g_w_m8_q14));
+                        memcpy(g_w0_m8_q14, g_best_m8_q14, sizeof(g_w0_m8_q14));
+                        memset(g_vel_m3_q14, 0, sizeof(g_vel_m3_q14));
+                        memset(g_vel_m8_q14, 0, sizeof(g_vel_m8_q14));
+                    } else if (act == 2u && req_len >= 8) {
+                        g_anchor_l2_en = req[7] ? 1u : 0u;
+                    }
+                } else if (subcmd == 13) {
+                    /* Read back local 10-sample best checkpoint (114 bytes) */
+                    maml_best_ckpt_t pkt;
+                    if (resp_max >= sizeof(pkt)) {
+                        pkt.magic        = MAML_MAGIC;
+                        pkt.msg_type     = 0x92u;
+                        pkt.anchor_l2_en = g_anchor_l2_en;
+                        pkt.best_valid   = g_best_valid;
+                        pkt.pad          = 0u;
+                        pkt.best_seq     = g_best_seq;
+                        pkt.best_epoch   = g_best_epoch;
+                        pkt.best_loss_10 = g_best_loss_10;
+                        pkt.best_sig_10  = g_best_sig_10;
+                        for (int r = 0; r < 8; r++)
+                            for (int c = 0; c < 6; c++)
+                                pkt.w_m3[r][c] = sat_dac_off(rshift_rne(g_best_m3_q14[r][c], 7));
+                        for (int r = 0; r < 7; r++)
+                            for (int c = 0; c < 6; c++)
+                                pkt.w_m8[r][c] = sat_dac_off(rshift_rne(g_best_m8_q14[r][c], 7));
+                        memcpy(resp_buf, &pkt, sizeof(pkt));
+                        return (uint16_t)sizeof(pkt);
+                    }
+                } else if (subcmd == 14 && req_len >= 9) {
+                    /* Set R6/R7 bias/refclk train masks:
+                     *   req[6] = g_m3_r6_train_mask (6-bit col mask)
+                     *   req[7] = g_m3_r7_train_mask (6-bit col mask)
+                     *   req[8] = g_m8_r6_train_mask (6-bit col mask) */
+                    g_m3_r6_train_mask = req[6] & 0x3Fu;
+                    g_m3_r7_train_mask = req[7] & 0x3Fu;
+                    g_m8_r6_train_mask = req[8] & 0x3Fu;
                 }
             }
             t20_sync_heater_and_wdog();
