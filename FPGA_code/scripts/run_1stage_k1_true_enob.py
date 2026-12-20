@@ -159,9 +159,17 @@ def main():
     ap.add_argument("--m8-r6-mask", type=lambda x: int(x, 0), default=0, help="6-bit col mask for training M(8) R6 bias (e.g. 0x3F for all 6)")
     ap.add_argument("--cal-json", default="FPGA_code/config/card1_36cell_4quad_cal_5ms.json", help="Path to 36-cell or 108-cell calibration JSON")
     ap.add_argument("--preset-m3-m8-null", type=int, default=0, help="1=preset M(3) & M(8) starting weights to calibrated W_null (+rand_init)")
+    ap.add_argument("--trim-ref", type=int, default=-1, help="If >=0, set persistent TRIM_REF DAC (0x1E subcmd 15)")
+    ap.add_argument("--raw-4quad", type=int, default=0, help="1=use clean signed 4-quadrant W[-16..+20] with zero hidden offset (for patched Vref)")
+    ap.add_argument("--trim-dac38", type=int, default=0, help="Ref 38 TRIM_DAC (-120..+120)")
+    ap.add_argument("--dac2-zero", type=int, default=0, help="Physical DAC_2 center offset (e.g. -48)")
+    ap.add_argument("--x-span", type=int, default=0, help="Physical DAC_2 half-swing override (e.g. 40 -> [-88..-8])")
     ap.add_argument("--m3-diag-init", type=int, default=20, help="Initial diagonal on M3 R0..R5")
     ap.add_argument("--rand-init", type=int, default=0, help="Light random +/-N LSB init on M3[0..5] & M8[0..5] AFTER 0-cal (OFF stays 0)")
     ap.add_argument("--m3-shift", type=int, default=6, help="M3 grad shift (6=1x, 5=2x, 4=4x)")
+    ap.add_argument("--m3-l2-scale", type=int, default=128, help="M3 L2 scale Q8 (128=0.5x, 32=0.125x)")
+    ap.add_argument("--w-clamp", type=int, default=90, help="Compensation weight clamp rail (+/-LSB, 40..127)")
+    ap.add_argument("--max-clamped-frac", type=float, default=0.25, help="Auto-stop if >frac of M3 or M8 weights are clamped for 2 consecutive CPs (0=off)")
     ap.add_argument("--w-center", type=int, default=8, help="Mean weight of 6x6 W_M33 matrix (8 for 4.0ms, 10 for 5.0ms)")
     ap.add_argument("--common-gain", type=int, default=0, help="1=common scalar alpha across 6 cols, 0=per-col alpha with hard floor")
     ap.add_argument("--frz-vecs", type=int, default=40, help="Fresh vectors for FRZ eval")
@@ -179,8 +187,6 @@ def main():
     # T120 uses g_tel.w_m33 (= W_ideal_int) for z_target, and adds g_hid_w_m33 (= W_phys - W_ideal_int)
     # ONLY to the physical M(33) DACs — so physical silicon computes W_ideal_int at +0.85 b / corr=0.865!
     cal = json.load(open(REPO_ROOT / args.cal_json))
-    k_pos = np.array(cal["k_pos"], dtype=float)
-    W_null = np.array(cal["W_null"], dtype=float)
     W_ideal = np.array([
         [+1.0, -0.6, +0.8, -0.5, +0.9, -0.7],
         [-0.6, +1.0, -0.5, +0.8, -0.7, +0.9],
@@ -191,11 +197,18 @@ def main():
     ], dtype=float)
     W_ideal_pos = (W_ideal + 1.0) * 0.45 + 0.10  # [0.10..1.00]
     W = np.round(W_ideal_pos * 20.0).astype(np.int32)  # Clean digital target matrix [2..20]
-    if "W_phys_direct" in cal and "W_ideal_int" in cal:
+    if args.raw_4quad:
+        W = np.round(W_ideal * 20.0).astype(np.int32)
+        W_phys = W.copy()
+        W_hid_cal = np.zeros((6, 6), dtype=np.int32)
+        print(f"[*] Using RAW 4-quadrant signed matrix W [{np.min(W)}..{np.max(W)}] with W_hid_cal=0")
+    elif "W_phys_direct" in cal and "W_ideal_int" in cal:
         W = np.array(cal["W_ideal_int"], dtype=np.int32)
         W_phys = np.array(cal["W_phys_direct"], dtype=np.int32)
-        print(f"[*] Loaded direct 13-point start-up W_phys_direct [{np.min(W_phys)}..{np.max(W_phys)}] from {args.cal_json}")
+        print(f"[*] Loaded direct start-up W_phys_direct [{np.min(W_phys)}..{np.max(W_phys)}] from {args.cal_json}")
     else:
+        k_pos = np.array(cal["k_pos"], dtype=float)
+        W_null = np.array(cal["W_null"], dtype=float)
         W_phys = np.zeros((6, 6), dtype=float)
         target_g_scale = 0.30 if cal.get("delay_us", 5000) >= 5500 else 0.70
         w_phys_max = 20 if cal.get("delay_us", 5000) >= 5500 else 35
@@ -204,18 +217,30 @@ def main():
                 W_phys[r, j] = W_null[r, j] + (W_ideal_pos[r, j] * target_g_scale) / max(k_pos[r, j], 0.012)
         W_phys = np.clip(np.round(W_phys), 0, w_phys_max).astype(np.int32)
         W_phys[:, 5] = np.clip(W_phys[:, 5] - 2, 0, w_phys_max)  # DC-center Col 5
-    W_hid_cal = np.clip(W_phys - W, -60, 60).astype(np.int32)
+    W_hid_cal = np.clip(W_phys - W, -120, 120).astype(np.int32)
 
     c = MamlUdpClient("192.168.1.50", 5000, timeout=2.5)
     c.set_heaters(False, [0, 0, 0, 0])
     c.set_config(
         mode=0, jumper_mode=3, led_switches=3, max_meas_win_pct=100, hadamard_khz=500,
-        inner_loop_n=100, seed_pct=28, seed_mode=1, w_hid_mag=0, trim_hid_mag=0,
+        inner_loop_n=100, seed_pct=28, seed_mode=1, w_hid_mag=0, trim_hid_mag=args.trim_dac38,
         hadamard_delay_us=args.delay_us, lr_inner_q16=lr_q10,
     )
+    if args.trim_ref >= 0:
+        send_binary_reliable(c, 0x1E, struct.pack("<BB", 15, args.trim_ref & 0xFF))
+        time.sleep(0.05)
+        print(f"[*] Set persistent TRIM_REF DAC = {args.trim_ref}")
+    r5_en = int(cal.get("row5_pedestal_en", 0))
+    r5_dac2 = int(cal.get("row5_pedestal_dac2", 0))
+    send_binary_reliable(
+        c, 0x1E,
+        struct.pack("<BbBBb", 16, max(-80, min(80, args.dac2_zero)), max(0, min(100, args.x_span)), r5_en, max(-120, min(120, r5_dac2)))
+    )
+    if args.dac2_zero != 0 or args.x_span > 0 or r5_en:
+        print(f"[*] Set DAC_2 center={args.dac2_zero:+d}, span=±{args.x_span}, row5_pedestal={r5_en} (dac2={r5_dac2:+d})")
     c._send_binary(0x13, struct.pack("<BB", 1, 1))
     c.set_data_color(COLOR_WHITE, 0.0)
-    c._send_binary(MAML_CMD_CONFIG_GAIN_EXP, struct.pack("<BBHB", 1, 1, 256, 90))  # x in ±80
+    c._send_binary(MAML_CMD_CONFIG_GAIN_EXP, struct.pack("<BBHB", 1, 1, 256, max(40, min(127, args.w_clamp))))  # x in ±80
 
     # Baseline M3 (staircase on R6/R7 + optional gentle diagonal on R0..R5 so x reaches Sigmoid(4))
     cfg = json.load(open("FPGA_code/config/w3_staircase_pattern.json"))
@@ -238,9 +263,9 @@ def main():
     c._send_binary(0x1E, struct.pack("<BBHBH", 10, 64, args.delay_us, args.common_gain, 1024))
     time.sleep(0.15)
 
-    # Set momentum & M3 shift (6=1x, 5=2x, 4=4x)
+    # Set momentum & M3 shift (6=1x, 5=2x, 4=4x) + M3 L2 scale Q8 (32=0.125x)
     c._send_binary(0x1E, struct.pack("<BH", 7, mom_q16))
-    c._send_binary(0x1E, struct.pack("<BBH", 9, args.m3_shift, 128))
+    c._send_binary(0x1E, struct.pack("<BBH", 9, args.m3_shift, args.m3_l2_scale))
 
     sp0 = read_spot(c)
     alp = np.array(sp0["alpha"], dtype=float)
@@ -296,6 +321,10 @@ def main():
         load_weights_exact(c, saved_m3, saved_m8)
         time.sleep(0.05)
 
+    prev_w3_vec = None
+    prev_w8_vec = None
+    clamp_streak = 0
+
     for cp in range(1, args.checkpoints + 1):
         # Restore exact weights from previous checkpoint (NO RESET!)
         if cp > 1:
@@ -341,6 +370,16 @@ def main():
             saved_m8 = [[int(v) for v in r] for r in last_telem.w_m8]
         m3_max = max(abs(v) for r in saved_m3[:6] for v in r)
         m8_max = max(abs(v) for r in saved_m8 for v in r)
+        w3_vec = np.array(saved_m3[:6], dtype=float).ravel()
+        w8_vec = np.array(saved_m8, dtype=float).ravel()
+        m3_clamped = int(np.sum(np.abs(w3_vec) >= args.w_clamp))
+        m8_clamped = int(np.sum(np.abs(w8_vec) >= args.w_clamp))
+        if prev_w3_vec is None:
+            m3_cos, m8_cos = 1.0, 1.0
+        else:
+            m3_cos = float(np.dot(w3_vec, prev_w3_vec) / (np.linalg.norm(w3_vec) * np.linalg.norm(prev_w3_vec) + 1e-9))
+            m8_cos = float(np.dot(w8_vec, prev_w8_vec) / (np.linalg.norm(w8_vec) * np.linalg.norm(prev_w8_vec) + 1e-9))
+        prev_w3_vec, prev_w8_vec = w3_vec.copy(), w8_vec.copy()
 
         # 1) Evaluate COMP ON (FRZ, LR=0)
         frz = evaluate_fresh_vectors(c, W, alp, bet, args.delay_us, n_vecs=args.frz_vecs)
@@ -354,7 +393,7 @@ def main():
         lift_b = round(frz["true_enob"] - off["true_enob"], 3)
         cum_min = round(cp * args.checkpoint_sec / 60.0, 1)
         print(
-            f"[CP {cp} | t={cum_min:4.1f}m | steps={total_steps:5d} | M3≤{m3_max:2d} M8≤{m8_max:2d}] "
+            f"[CP {cp:2d} | t={cum_min:4.1f}m | steps={total_steps:5d} | M3≤{m3_max:2d}({m3_clamped}) M8≤{m8_max:2d}({m8_clamped}) cos={m3_cos:.2f}/{m8_cos:.2f}] "
             f"ON: RMSE={frz['rmse']:4.1f} corr={frz['mean_corr']:.3f} SNR={frz['true_snr_db']:+5.2f}dB ENOB={frz['true_enob']:+.3f}b | "
             f"OFF: RMSE={off['rmse']:4.1f} corr={off['mean_corr']:.3f} SNR={off['true_snr_db']:+5.2f}dB ENOB={off['true_enob']:+.3f}b | "
             f"LIFT: {lift_db:+5.2f}dB ({lift_b:+.3f}b)"
@@ -362,12 +401,25 @@ def main():
         log_data["checkpoints"].append({
             "cp": cp, "cum_min": cum_min, "total_steps": total_steps,
             "m3_max": m3_max, "m8_max": m8_max,
+            "m3_clamped": m3_clamped, "m8_clamped": m8_clamped,
+            "m3_cos": round(m3_cos, 4), "m8_cos": round(m8_cos, 4),
             "frz": frz, "off": off,
             "lift_snr_db": lift_db, "lift_enob": lift_b,
             "w_m3": saved_m3, "w_m8": saved_m8,
         })
         with open(args.out_json, "w") as f:
             json.dump(log_data, f, indent=2)
+
+        # Clamp guard: allow a few clamped weights, stop if >max_clamped_frac stay clamped 2 CPs in a row
+        if args.max_clamped_frac > 0.0:
+            if (m3_clamped / len(w3_vec) > args.max_clamped_frac) or (m8_clamped / len(w8_vec) > args.max_clamped_frac):
+                clamp_streak += 1
+                print(f"[!] CLAMP GUARD warning ({clamp_streak}/2): M3={m3_clamped}/{len(w3_vec)}, M8={m8_clamped}/{len(w8_vec)} >= ±{args.w_clamp}")
+                if clamp_streak >= 2:
+                    print(f"[!] CLAMP GUARD TRIGGERED: stopping training early at CP {cp} ({cum_min:.1f}m)!")
+                    break
+            else:
+                clamp_streak = 0
 
     # Final evaluation of T120's local 10-sample best checkpoint (if recorded)
     if last_best_seq > 0:

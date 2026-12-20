@@ -459,6 +459,10 @@ static uint8_t  g_focus_col          = 0u;
 static uint8_t  g_dac_row7_code      = 128u;  /* DAC2_D_ROW7 (w34[6], TRIM_B1) */
 static uint8_t  g_dac_row8_code      = 128u;  /* DAC2_D_ROW8 (w34[7], TRIM_REF) */
 static uint8_t  g_trim_ref_dac_code  = 128u;  /* Persistent TRIM_REF DAC code (0..255) */
+static int8_t   g_dac2_zero_offset   = 0;     /* Physical DAC_2 center offset (-80..+80), 0=128 */
+static uint8_t  g_x_span_override    = 0u;    /* If >0, overrides max_span (e.g. 45 for [-80..+10]) */
+static uint8_t  g_row5_pedestal_en   = 0u;    /* 1 = hold Row 5 DAC_2 at constant DC pedestal (5x6 mode) */
+static int8_t   g_row5_pedestal_dac2 = 0;     /* Physical DAC_2 offset for Row 5 pedestal (-120..+120) */
 static uint8_t  g_auto_random_data   = 0u;    /* Autonomous 100 Hz white-noise In-Data generator */
 static uint8_t  g_hw_auto_mode       = 0u;    /* 1 = Pure Verilog 10.000000 ms Autonomous Frame Engine active */
 static uint32_t g_last_hw_frame_seq  = 0u;
@@ -717,7 +721,7 @@ static void maml_recompute_z_target(void) {
 
 static void maml_generate_new_white_noise_ref(void) {
     uint8_t d2_codes[6];
-    int32_t max_span = 80 / (int32_t)((g_d_line_div >= 1) ? g_d_line_div : 1u);
+    int32_t max_span = (g_x_span_override > 0u) ? (int32_t)g_x_span_override : (80 / (int32_t)((g_d_line_div >= 1) ? g_d_line_div : 1u));
     if (max_span < 5) max_span = 5;
     uint32_t range = (uint32_t)(2 * max_span + 1);
 
@@ -827,10 +831,15 @@ static void maml_generate_new_white_noise_ref(void) {
     }
 
     for (int i = 0; i < 6; i++) {
+        if (g_row5_pedestal_en && i == 5) {
+            g_tel.x_ref[5] = 0;
+            d2_codes[5]    = off_to_dac_u8((int32_t)g_row5_pedestal_dac2);
+            continue;
+        }
         if (val[i] > max_span)  val[i] = max_span;
         if (val[i] < -max_span) val[i] = -max_span;
         g_tel.x_ref[i] = (int16_t)val[i];
-        d2_codes[i]    = off_to_dac_u8(val[i]);
+        d2_codes[i]    = off_to_dac_u8(val[i] + (int32_t)g_dac2_zero_offset);
     }
     aio_load_dac2(d2_codes);
     maml_recompute_z_target();
@@ -3519,6 +3528,18 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     g_trim_ref_dac_code = req[6];
                     g_dac_row8_code     = g_trim_ref_dac_code;
                     maml_refresh_all_columns();
+                } else if (subcmd == 16 && req_len >= 8) {
+                    /* Set DAC_2 physical zero offset (int8) & x_span override (uint8, 0=default)
+                     * Optional req[8]=row5_pedestal_en (0/1), req[9]=row5_pedestal_dac2 (int8) */
+                    g_dac2_zero_offset = (int8_t)req[6];
+                    g_x_span_override  = req[7];
+                    if (req_len >= 10) {
+                        g_row5_pedestal_en   = req[8] ? 1u : 0u;
+                        g_row5_pedestal_dac2 = (int8_t)req[9];
+                    } else {
+                        g_row5_pedestal_en   = 0u;
+                        g_row5_pedestal_dac2 = 0;
+                    }
                 }
             }
             t20_sync_heater_and_wdog();
