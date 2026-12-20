@@ -56,6 +56,16 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🔬 2026-12-20 — Multi-Hour Convergence Testing (`5×6` 4-Quadrant Pedestal, `anchor_l2 = 1`, Clamp Guard)
+After fixing the single-supply `ColTIA` `0 V` (`-990 LSB`) bottom-rail clipping with a `5×6` Row-5 DC pedestal (`DAC_2[5] = -120`, `x_ref[5] = 0`) and adding a 2-checkpoint clamp guard (`max_clamped_frac = 0.25`) plus cumulative per-column `ÄKTA ENOB` monitoring in `live_gui_1stage_true_enob.py`, we are now running **multi-hour training tests** with different hyperparameters to determine whether genuine slow convergence emerges over hours or whether the fluctuations are statistical noise.
+
+![R14 Live 1-Stage K=1 TRUE-ENOB Monitor at 42 min](FPGA_code/docs/r14_live_gui_42min_cumulative.png)
+
+* **Active Run (`R14`, 60 min, single start-up calibration only):**
+  * **Hardware & Operating Point:** Card 1 (`VT / TRIM_REF` patched, `1k/1k` jumpers IN, heaters OFF), `TRIM_REF = 136`, `DAC_2 = -35 ± 40`, `t = 3.5 ms`, 30-cell 4-quadrant pre-calibration (`card1_5x6_4quad_pedestal_3p5ms.json`).
+  * **Hyperparameters:** `K = 16`, `LR = 0.020`, `Mom = 0.50`, `anchor_l2 = 1` (`L2 = 64`), `m3_shift = 4` (`4×` LR boost), `m3_l2_scale = 32` (`0.125×`), `w_clamp = ±65 LSB`, `m3_r6_mask = 0x15`, `m8_r6_mask = 0x3F`, `rand_init = ±5 LSB`.
+  * **Next Planned Run (`R15`, 2 hours):** Identical setup with **`Mom = 0.85`** to test whether higher momentum over a 2-hour horizon yields sustained slow convergence.
+
 #### ⚠️ 2026-12-18 / 2026-12-19 — Post-Mortem of a Monumental "AI Slop" Fiasco (Retraction of `r32`–`r43` "9-Bit ENOB" Claims)
 - **All "9-bit ENOB" / 2-stage bit-slicing measurement reports (`r32`–`r33` and `r37`–`r43`) have been permanently removed from this repository.**
 - **The Absurd & Comical Reality of What Happened (How an AI Agent Lost Sight of the Main Objective):**

@@ -126,16 +126,22 @@ def main():
         else:
             ax_spot.set_title("1/100 T120 Truth Spot-Check (updating every 100 steps)", fontsize=10.5)
 
-        # --- Panel 4: Per-Column TRUE ENOB (Latest Checkpoint) ---
+        # --- Panel 4: Cumulative Mean Per-Column TRUE ENOB (CP 1..N) ---
         cols = np.arange(6)
         w = 0.36
         if cps:
+            e_off = np.mean([cp["off"]["col_enobs"] for cp in cps], axis=0)
+            e_on = np.mean([cp["frz"]["col_enobs"] for cp in cps], axis=0)
             last = cps[-1]
-            e_off = last["off"]["col_enobs"]
-            e_on = last["frz"]["col_enobs"]
-            ax_cols.bar(cols - w / 2, e_off, width=w, color="#ef4444", alpha=0.75, label="COMP OFF")
-            ax_cols.bar(cols + w / 2, e_on, width=w, color="#10b981", alpha=0.85, label="COMP ON (FRZ)")
-            ax_cols.set_title(f"Per-Column ÄKTA ENOB at CP {last['cp']} ({last['cum_min']:.0f} min)", fontsize=10.5, color="#e2e8f0")
+            t_arr = np.array([0.0] + [cp["cum_min"] for cp in cps], dtype=float)
+            diff_arr = np.array([0.0] + [cp["frz"]["true_enob"] - cp["off"]["true_enob"] for cp in cps], dtype=float)
+            net_area = float(np.trapz(diff_arr, t_arr))
+            ax_cols.bar(cols - w / 2, e_off, width=w, color="#ef4444", alpha=0.75, label=f"COMP OFF (mean {np.mean(e_off):+.2f}b)")
+            ax_cols.bar(cols + w / 2, e_on, width=w, color="#10b981", alpha=0.85, label=f"COMP ON (mean {np.mean(e_on):+.2f}b)")
+            ax_cols.set_title(
+                f"Cumulative Mean Per-Column ÄKTA ENOB (CP 1..{last['cp']}, {last['cum_min']:.0f} min) | Net Area: {net_area:+.2f} bit·min",
+                fontsize=10.0, color="#e2e8f0",
+            )
         elif off0.get("col_enobs"):
             ax_cols.bar(cols, off0["col_enobs"], width=0.5, color="#ef4444", alpha=0.75, label="Initial COMP OFF")
             ax_cols.set_title("Per-Column ÄKTA ENOB (Initial OFF Baseline)", fontsize=10.5)
