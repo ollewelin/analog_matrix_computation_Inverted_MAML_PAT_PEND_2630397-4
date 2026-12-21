@@ -461,8 +461,10 @@ static uint8_t  g_dac_row8_code      = 128u;  /* DAC2_D_ROW8 (w34[7], TRIM_REF) 
 static uint8_t  g_trim_ref_dac_code  = 128u;  /* Persistent TRIM_REF DAC code (0..255) */
 static int8_t   g_dac2_zero_offset   = 0;     /* Physical DAC_2 center offset (-80..+80), 0=128 */
 static uint8_t  g_x_span_override    = 0u;    /* If >0, overrides max_span (e.g. 45 for [-80..+10]) */
-static uint8_t  g_row5_pedestal_en   = 0u;    /* 1 = hold Row 5 DAC_2 at constant DC pedestal (5x6 mode) */
-static int8_t   g_row5_pedestal_dac2 = 0;     /* Physical DAC_2 offset for Row 5 pedestal (-120..+120) */
+static uint8_t  g_row5_pedestal_en   = 0u;    /* 0=6x6, 1=5x6 (Row 5 pedestal), 2=4x6 (Rows 4+5 pedestal) */
+static int8_t   g_row5_pedestal_dac2 = 0;     /* Physical DAC_2 offset for pedestal rows (-120..+120) */
+static uint8_t  g_freeze_m3_train    = 0u;    /* 1 = freeze M(3) weight updates (alternating freeze mode) */
+static uint8_t  g_freeze_m8_train    = 0u;    /* 1 = freeze M(8) weight updates (alternating freeze mode) */
 static uint8_t  g_auto_random_data   = 0u;    /* Autonomous 100 Hz white-noise In-Data generator */
 static uint8_t  g_hw_auto_mode       = 0u;    /* 1 = Pure Verilog 10.000000 ms Autonomous Frame Engine active */
 static uint32_t g_last_hw_frame_seq  = 0u;
@@ -831,9 +833,9 @@ static void maml_generate_new_white_noise_ref(void) {
     }
 
     for (int i = 0; i < 6; i++) {
-        if (g_row5_pedestal_en && i == 5) {
-            g_tel.x_ref[5] = 0;
-            d2_codes[5]    = off_to_dac_u8((int32_t)g_row5_pedestal_dac2);
+        if ((g_row5_pedestal_en == 1u && i == 5) || (g_row5_pedestal_en >= 2u && i >= 4)) {
+            g_tel.x_ref[i] = 0;
+            d2_codes[i]    = off_to_dac_u8((int32_t)g_row5_pedestal_dac2);
             continue;
         }
         if (val[i] > max_span)  val[i] = max_span;
@@ -1325,7 +1327,8 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
     /* ========================================================================
      * Equation 4: Row Sensitivity Receipt dx_i^(8) back to Layer 1
      *   dx_i^(8) = sum_{j=0..5} W_{i,j}^(8)digital * sigma_2'(y_j^(8)) * Er_j^(49)
-     *   Normalized for Q1.14 sigma_2_slope (>> 14) and 6x6 cascade fan-in (>> 6)
+     *   Normalized for Q1.14 sigma_2_slope (>> 14) and scaled (>> 2) to prevent
+     *   integer underflow to 0 when M(8) and err49 are small (e.g. 4x6 mode).
      * ======================================================================== */
     int32_t dx8[6];
     for (int i = 0; i < 6; i++) {
@@ -1334,7 +1337,7 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
             int32_t col_term = rshift_rne((int32_t)g_tel.sigma2_slope[j] * (-err49[j]), 14);
             sum += (int32_t)g_tel.w_m8[i][j] * col_term;
         }
-        dx8[i] = rshift_rne(sum, 6);
+        dx8[i] = rshift_rne(sum, 2);
     }
 
     /* ========================================================================
@@ -1344,13 +1347,14 @@ static void maml_measure_and_extract_gradients(uint8_t stratum_idx,
      *   [2026-12-10 FIX] Leading minus sign compensates EasyEDA U1$CBB1.4
      *   inverting buffer (-270R/3.3k = -0.0818x) between SIG_OUT_FULL (M8 input)
      *   and SIG_OUT_Y (ADC_45 measurement). See full schematic & bug history above.
-     *   [2026-12-10 FIX] Leading minus sign compensates EasyEDA U1$CBB1.4
-     *   inverting buffer (-270R/3.3k = -0.0818x) between SIG_OUT_FULL (M8 input)
-     *   and SIG_OUT_Y (ADC_45 measurement). See full schematic & bug history above.
+     *   [2026-12-21 FIX] Removed leading minus sign after Card 1 4x6
+     *   finite-difference sign check proved 5/5 cells (M3[5,4], M3[4,4],
+     *   M3[6,4], M3[5,0], M3[4,0]) were moving in exact GRADIENT ASCENT
+     *   while Eq. 6 sigma2_slope stayed strictly positive on all 6 cols.
      * ======================================================================== */
     for (int i = 0; i < 8; i++) {
         for (int j = 0; j < 6; j++) {
-            int32_t prod = -((int32_t)sens_m3[i][j] * dx8[j]);
+            int32_t prod = (int32_t)sens_m3[i][j] * dx8[j];
             grad_m3_out[i][j] = sat_q14(rshift_rne(prod, g_m3_grad_shift));
         }
     }
@@ -2194,9 +2198,8 @@ static inline int16_t maml_momentum_step_antiwindup(int16_t w_cur, int16_t w_nul
 static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                                       uint16_t t_min_us, uint16_t t_max_us) {
     if (k_batch < 1)  k_batch = 1;
-    if (k_batch > 30) k_batch = 30;
     if (num_strata < 1)  num_strata = 1;
-    if (num_strata > 16) num_strata = 16;
+    if (num_strata > 64) num_strata = 64;
     if (t_min_us < 500)  t_min_us = 4900;
     if (t_max_us > 9500) t_max_us = 5100;
     if (t_max_us < t_min_us) t_max_us = t_min_us;
@@ -2215,7 +2218,7 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
     uint64_t sig_var_accum = 0;
     uint16_t last_dly_us = t_min_us;
 
-    for (uint8_t vi = 0; vi < k_batch; vi++) {
+    for (uint16_t vi = 0; vi < (uint16_t)k_batch; vi++) {
         /* Generate fresh arbitrary white-noise vector for this batch member
          * during the quiet HWF_IDLE window so DAC_2 never changes mid-frame! */
         maml_hw_wait_idle_window();
@@ -2310,28 +2313,32 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
         if (reg_m8_q16 > 32768u)   reg_m8_q16   = 32768u;
         if (reg_bias_q16 > 32768u) reg_bias_q16 = 32768u;
         if (valid_samples > 0u) {
-            for (int r = 0; r < 8; r++) {
-                int32_t  lim_m3 = (r < 6) ? lim_m3_q14 : lim_m8_q14;
-                uint16_t reg_r  = (uint16_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
-                for (int c = 0; c < 6; c++) {
-                    if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
-                    if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
-                    int16_t g_avg = sat_q14(batch_acc_m3[r][c] / (int32_t)valid_samples);
-                    g_w_m3_q14[r][c] = maml_momentum_step_antiwindup(
-                        g_w_m3_q14[r][c], (int16_t)maml_wnull_m3_q14(r, c), g_avg,
-                        &g_vel_m3_q14[r][c], lim_m3, reg_r);
-                    g_w0_m3_q14[r][c] = g_w_m3_q14[r][c];
+            if (!g_freeze_m3_train) {
+                for (int r = 0; r < 8; r++) {
+                    int32_t  lim_m3 = (r < 6) ? lim_m3_q14 : lim_m8_q14;
+                    uint16_t reg_r  = (uint16_t)((r < 6) ? reg_m3_q16 : reg_bias_q16);
+                    for (int c = 0; c < 6; c++) {
+                        if (r == 6 && !((g_m3_r6_train_mask >> c) & 1u)) continue;
+                        if (r == 7 && !((g_m3_r7_train_mask >> c) & 1u)) continue;
+                        int16_t g_avg = sat_q14(batch_acc_m3[r][c] / (int32_t)valid_samples);
+                        g_w_m3_q14[r][c] = maml_momentum_step_antiwindup(
+                            g_w_m3_q14[r][c], (int16_t)maml_wnull_m3_q14(r, c), g_avg,
+                            &g_vel_m3_q14[r][c], lim_m3, reg_r);
+                        g_w0_m3_q14[r][c] = g_w_m3_q14[r][c];
+                    }
                 }
             }
-            for (int r = 0; r < 7; r++) {
-                uint16_t reg_r = (uint16_t)((r < 6) ? reg_m8_q16 : reg_bias_q16);
-                for (int c = 0; c < 6; c++) {
-                    if (r == 6 && !((g_m8_r6_train_mask >> c) & 1u)) continue;
-                    int16_t g_avg = sat_q14(batch_acc_m8[r][c] / (int32_t)valid_samples);
-                    g_w_m8_q14[r][c] = maml_momentum_step_antiwindup(
-                        g_w_m8_q14[r][c], (int16_t)maml_wnull_m8_q14(r, c), g_avg,
-                        &g_vel_m8_q14[r][c], lim_m8_q14, reg_r);
-                    g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
+            if (!g_freeze_m8_train) {
+                for (int r = 0; r < 7; r++) {
+                    uint16_t reg_r = (uint16_t)((r < 6) ? reg_m8_q16 : reg_bias_q16);
+                    for (int c = 0; c < 6; c++) {
+                        if (r == 6 && !((g_m8_r6_train_mask >> c) & 1u)) continue;
+                        int16_t g_avg = sat_q14(batch_acc_m8[r][c] / (int32_t)valid_samples);
+                        g_w_m8_q14[r][c] = maml_momentum_step_antiwindup(
+                            g_w_m8_q14[r][c], (int16_t)maml_wnull_m8_q14(r, c), g_avg,
+                            &g_vel_m8_q14[r][c], lim_m8_q14, reg_r);
+                        g_w0_m8_q14[r][c] = g_w_m8_q14[r][c];
+                    }
                 }
             }
         } else {
@@ -3436,10 +3443,9 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     maml_refresh_all_columns();
                 } else if (subcmd == 9 && req_len >= 9) {
                     /* Dynamic M(3) LR shift and L2 scale tuning:
-                     *   req[6] = m3_grad_shift (clamped 4..10; 6=1.0x, 7=0.5x, 8=0.25x)
+                     *   req[6] = m3_grad_shift (clamped 0..10; 6=1.0x, 4=4x, 2=16x, 0=64x)
                      *   req[7..8] = reg_m3_scale_q8 (uint16 LE; 256=1.0x, 128=0.5x, 64=0.25x) */
                     uint8_t sh = req[6];
-                    if (sh < 4u) sh = 4u;
                     if (sh > 10u) sh = 10u;
                     g_m3_grad_shift = sh;
                     g_reg_m3_scale_q8 = (uint16_t)req[7] | ((uint16_t)req[8] << 8);
@@ -3534,12 +3540,18 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     g_dac2_zero_offset = (int8_t)req[6];
                     g_x_span_override  = req[7];
                     if (req_len >= 10) {
-                        g_row5_pedestal_en   = req[8] ? 1u : 0u;
+                        g_row5_pedestal_en   = req[8]; /* 0=6x6, 1=5x6 (R5), 2=4x6 (R4+R5) */
                         g_row5_pedestal_dac2 = (int8_t)req[9];
                     } else {
                         g_row5_pedestal_en   = 0u;
                         g_row5_pedestal_dac2 = 0;
                     }
+                } else if (subcmd == 17 && req_len >= 8) {
+                    /* Set alternating layer freeze flags: req[6]=freeze_m3, req[7]=freeze_m8 */
+                    g_freeze_m3_train = req[6] ? 1u : 0u;
+                    g_freeze_m8_train = req[7] ? 1u : 0u;
+                    if (g_freeze_m3_train) memset(g_vel_m3_q14, 0, sizeof(g_vel_m3_q14));
+                    if (g_freeze_m8_train) memset(g_vel_m8_q14, 0, sizeof(g_vel_m8_q14));
                 }
             }
             t20_sync_heater_and_wdog();

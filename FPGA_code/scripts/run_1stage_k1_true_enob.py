@@ -151,6 +151,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--delay-us", type=int, default=5000)
     ap.add_argument("--k-batch", type=int, default=1)
+    ap.add_argument("--fhp-avg", type=int, default=1, help="Repeated FHP measurements averaged per input vector (1..64)")
     ap.add_argument("--lr", type=float, default=0.02, help="Learning rate (Q10 = lr * 1024)")
     ap.add_argument("--mom", type=float, default=0.90, help="SGD momentum (0.0..0.98)")
     ap.add_argument("--l2", type=int, default=64, help="L2 regularization Q16")
@@ -170,6 +171,10 @@ def main():
     ap.add_argument("--m3-l2-scale", type=int, default=128, help="M3 L2 scale Q8 (128=0.5x, 32=0.125x)")
     ap.add_argument("--w-clamp", type=int, default=90, help="Compensation weight clamp rail (+/-LSB, 40..127)")
     ap.add_argument("--max-clamped-frac", type=float, default=0.25, help="Auto-stop if >frac of M3 or M8 weights are clamped for 2 consecutive CPs (0=off)")
+    ap.add_argument("--rollback-patience-min", type=float, default=0.0, help="If >0, restore best CP weights if no new ON ENOB record for N minutes")
+    ap.add_argument("--alt-freeze", type=int, default=0, help="1=alternating freeze per CP (odd CP: freeze M3/train M8, even CP: freeze M8/train M3)")
+    ap.add_argument("--jumper-mode", type=int, default=3, help="1=OFF, 2=Bypass Sigmoid(10) (linear M8 output), 3=Use Sigmoid(10)")
+    ap.add_argument("--resume-json", default="", help="Resume exact alpha/beta/M3/M8/anchor from a previous run JSON without recalibrating")
     ap.add_argument("--w-center", type=int, default=8, help="Mean weight of 6x6 W_M33 matrix (8 for 4.0ms, 10 for 5.0ms)")
     ap.add_argument("--common-gain", type=int, default=0, help="1=common scalar alpha across 6 cols, 0=per-col alpha with hard floor")
     ap.add_argument("--frz-vecs", type=int, default=40, help="Fresh vectors for FRZ eval")
@@ -219,10 +224,11 @@ def main():
         W_phys[:, 5] = np.clip(W_phys[:, 5] - 2, 0, w_phys_max)  # DC-center Col 5
     W_hid_cal = np.clip(W_phys - W, -120, 120).astype(np.int32)
 
-    c = MamlUdpClient("192.168.1.50", 5000, timeout=2.5)
+    udp_timeout = max(2.5, args.k_batch * max(1, args.fhp_avg) * 0.015 + 1.5)
+    c = MamlUdpClient("192.168.1.50", 5000, timeout=udp_timeout)
     c.set_heaters(False, [0, 0, 0, 0])
     c.set_config(
-        mode=0, jumper_mode=3, led_switches=3, max_meas_win_pct=100, hadamard_khz=500,
+        mode=0, jumper_mode=args.jumper_mode, led_switches=3, max_meas_win_pct=100, hadamard_khz=500,
         inner_loop_n=100, seed_pct=28, seed_mode=1, w_hid_mag=0, trim_hid_mag=args.trim_dac38,
         hadamard_delay_us=args.delay_us, lr_inner_q16=lr_q10,
     )
@@ -258,10 +264,15 @@ def main():
     send_binary_reliable(c, 0x1E, struct.pack("<B36b", 2, *flat_hid))
     time.sleep(0.15)
 
-    # On-chip 64-vector Gain + DC-offset calibration inside T120 (with hard min_alpha floor >= 0.0156!)
-    print(f"[*] T120 on-chip 64-vector calibration at t={args.delay_us/1000:.2f} ms (common_gain={args.common_gain}, W_center=+{args.w_center})...")
-    c._send_binary(0x1E, struct.pack("<BBHBH", 10, 64, args.delay_us, args.common_gain, 1024))
-    time.sleep(0.15)
+    resume_data = None
+    if args.resume_json:
+        resume_data = json.load(open(REPO_ROOT / args.resume_json))
+        print(f"[*] RESUME MODE: preserving T120 RAM alpha/beta & best-anchor from {args.resume_json} (NO recalibration!)")
+    else:
+        # On-chip 64-vector Gain + DC-offset calibration inside T120 (with hard min_alpha floor >= 0.0156!)
+        print(f"[*] T120 on-chip 64-vector calibration at t={args.delay_us/1000:.2f} ms (common_gain={args.common_gain}, W_center=+{args.w_center})...")
+        c._send_binary(0x1E, struct.pack("<BBHBH", 10, 64, args.delay_us, args.common_gain, 1024))
+        time.sleep(0.15)
 
     # Set momentum & M3 shift (6=1x, 5=2x, 4=4x) + M3 L2 scale Q8 (32=0.125x)
     c._send_binary(0x1E, struct.pack("<BH", 7, mom_q16))
@@ -270,6 +281,13 @@ def main():
     sp0 = read_spot(c)
     alp = np.array(sp0["alpha"], dtype=float)
     bet = np.array(sp0["beta"], dtype=float)
+    if resume_data:
+        res_bet = np.array(resume_data["beta"], dtype=float)
+        if not np.allclose(bet, res_bet, atol=1.0):
+            raise RuntimeError(
+                f"RESUME ABORTED: T120 RAM beta {bet.tolist()} != saved beta {res_bet.tolist()} "
+                "(board power-cycled? Refusing to silently recalibrate!)"
+            )
     print(f"[*] Calibrated T120 common alpha = {[round(a, 4) for a in alp]} | beta = {bet.astype(int).tolist()}")
     print(f"[*] Hyperparams: K={args.k_batch} | LR={args.lr} (Q10={lr_q10}) | Mom={args.mom} | L2={args.l2} | M3_diag_init=+{args.m3_diag_init}")
 
@@ -277,26 +295,54 @@ def main():
     off0 = evaluate_fresh_vectors(c, W, alp, bet, args.delay_us, n_vecs=args.off_vecs)
     print(f"\n[CP 0 | t= 0.0m | COMP OFF] sig={off0['sig_rms']} | RMSE={off0['rmse']} | corr={off0['mean_corr']} | ÄKTA SNR={off0['true_snr_db']:+.2f} dB | ÄKTA ENOB={off0['true_enob']:+.3f} b | cols={off0['col_enobs']}")
 
-    log_data = {
-        "config": vars(args),
-        "W_m33": W.tolist(),
-        "alpha": alp.tolist(),
-        "beta": bet.tolist(),
-        "initial_off": off0,
-        "checkpoints": [],
-        "spot_checks_1in100": [],
-        "best_checkpoints_10": [],
-    }
-
-    config_best_ckpt(c, 0, args.anchor_l2)
+    if resume_data and resume_data.get("checkpoints"):
+        last_cp = resume_data["checkpoints"][-1]
+        log_data = {
+            "config": vars(args),
+            "W_m33": W.tolist(),
+            "alpha": alp.tolist(),
+            "beta": bet.tolist(),
+            "initial_off": resume_data["initial_off"],
+            "checkpoints": [cp_item for cp_item in resume_data["checkpoints"]],
+            "spot_checks_1in100": [sp_item for sp_item in resume_data.get("spot_checks_1in100", [])],
+            "best_checkpoints_10": [bk_item for bk_item in resume_data.get("best_checkpoints_10", [])],
+        }
+        cp_offset = int(last_cp["cp"])
+        time_offset_min = float(last_cp["cum_min"])
+        config_best_ckpt(c, 2, args.anchor_l2)  # Preserve g_best anchor!
+        last_best_seq = resume_data["best_checkpoints_10"][-1]["best_seq"] if resume_data.get("best_checkpoints_10") else 0
+    else:
+        log_data = {
+            "config": vars(args),
+            "W_m33": W.tolist(),
+            "alpha": alp.tolist(),
+            "beta": bet.tolist(),
+            "initial_off": off0,
+            "checkpoints": [],
+            "spot_checks_1in100": [],
+            "best_checkpoints_10": [],
+        }
+        cp_offset = 0
+        time_offset_min = 0.0
+        config_best_ckpt(c, 0, args.anchor_l2)
+        last_best_seq = 0
     send_binary_reliable(c, 0x1E, struct.pack("<BBBB", 14, args.m3_r6_mask & 0x3F, 0, args.m8_r6_mask & 0x3F))
-    last_best_seq = 0
 
-    pkt_trn = struct.pack("<BBHHHH", args.k_batch, 1, args.delay_us, args.delay_us, lr_q10, args.l2)
-    total_steps = 0
+    pkt_trn = struct.pack("<BBHHHH", args.k_batch, max(1, min(64, args.fhp_avg)), args.delay_us, args.delay_us, lr_q10, args.l2)
+    total_steps = int(resume_data["checkpoints"][-1]["total_steps"]) if (resume_data and resume_data.get("checkpoints")) else 0
     last_spot_epoch = -1
-    saved_m3 = [row[:] for row in init_w_m3]
-    saved_m8 = [row[:] for row in w_m8_zero]
+    if resume_data and resume_data.get("checkpoints"):
+        last_cp = resume_data["checkpoints"][-1]
+        saved_m3 = [row[:] for row in last_cp["w_m3"]]
+        saved_m8 = [row[:] for row in last_cp["w_m8"]]
+        load_weights_exact(c, saved_m3, saved_m8)
+        time.sleep(0.05)
+        with open(args.out_json, "w") as f:
+            json.dump(log_data, f, indent=2)
+        print(f"[*] Resumed & stitched {len(log_data['checkpoints'])} CPs (0..{time_offset_min:.1f}m) from {args.resume_json}")
+    else:
+        saved_m3 = [row[:] for row in init_w_m3]
+        saved_m8 = [row[:] for row in w_m8_zero]
 
     # Optional preset to calibrated M(3)/M(8) W_null + light random initialization (+/-rand_init LSB) AFTER 0-cal!
     if args.preset_m3_m8_null and "m3" in cal and "m8" in cal:
@@ -308,7 +354,7 @@ def main():
                 saved_m8[r][j] = int(np.clip(round(w8_null[r, j]), -40, 40))
         print(f"[*] Preset M3[0..5] & M8[0..5] to calibrated W_null (M3 range [{np.min(w3_null):.1f},{np.max(w3_null):.1f}], M8 range [{np.min(w8_null):.1f},{np.max(w8_null):.1f}])")
 
-    if args.rand_init > 0:
+    if (not resume_data) and args.rand_init > 0:
         rng = np.random.default_rng(42)
         for r in range(6):
             for j in range(6):
@@ -321,15 +367,33 @@ def main():
         load_weights_exact(c, saved_m3, saved_m8)
         time.sleep(0.05)
 
-    prev_w3_vec = None
-    prev_w8_vec = None
+    prev_w3_vec = np.array(saved_m3[:6], dtype=float).ravel() if (resume_data and resume_data.get("checkpoints")) else None
+    prev_w8_vec = np.array(saved_m8, dtype=float).ravel() if (resume_data and resume_data.get("checkpoints")) else None
     clamp_streak = 0
+    best_rec_enob = -99.0
+    best_rec_m3 = [row[:] for row in saved_m3]
+    best_rec_m8 = [row[:] for row in saved_m8]
+    best_rec_time_min = time_offset_min
+    if resume_data and resume_data.get("checkpoints"):
+        best_cp_item = max(resume_data["checkpoints"], key=lambda x: x["frz"]["true_enob"])
+        best_rec_enob = float(best_cp_item["frz"]["true_enob"])
+        best_rec_m3 = [row[:] for row in best_cp_item["w_m3"]]
+        best_rec_m8 = [row[:] for row in best_cp_item["w_m8"]]
+        best_rec_time_min = float(best_cp_item["cum_min"])
 
     for cp in range(1, args.checkpoints + 1):
         # Restore exact weights from previous checkpoint (NO RESET!)
-        if cp > 1:
+        if cp > 1 or (resume_data and resume_data.get("checkpoints")):
             load_weights_exact(c, saved_m3, saved_m8)
             time.sleep(0.05)
+
+        if args.alt_freeze:
+            frz_m3 = 1 if (cp % 2 == 1) else 0
+            frz_m8 = 0 if (cp % 2 == 1) else 1
+            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, frz_m3, frz_m8))
+            print(f"  [ALT-FREEZE] CP {cp}: {'M(3) FROZEN, training M(8)' if frz_m3 else 'M(8) FROZEN, training M(3)'}")
+        else:
+            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 0, 0))
 
         t0 = time.time()
         last_telem = None
@@ -391,15 +455,16 @@ def main():
 
         lift_db = round(frz["true_snr_db"] - off["true_snr_db"], 2)
         lift_b = round(frz["true_enob"] - off["true_enob"], 3)
-        cum_min = round(cp * args.checkpoint_sec / 60.0, 1)
+        cp_num = cp_offset + cp
+        cum_min = round(time_offset_min + cp * args.checkpoint_sec / 60.0, 1)
         print(
-            f"[CP {cp:2d} | t={cum_min:4.1f}m | steps={total_steps:5d} | M3≤{m3_max:2d}({m3_clamped}) M8≤{m8_max:2d}({m8_clamped}) cos={m3_cos:.2f}/{m8_cos:.2f}] "
+            f"[CP {cp_num:2d} | t={cum_min:5.1f}m | steps={total_steps:5d} | M3≤{m3_max:2d}({m3_clamped}) M8≤{m8_max:2d}({m8_clamped}) cos={m3_cos:.2f}/{m8_cos:.2f}] "
             f"ON: RMSE={frz['rmse']:4.1f} corr={frz['mean_corr']:.3f} SNR={frz['true_snr_db']:+5.2f}dB ENOB={frz['true_enob']:+.3f}b | "
             f"OFF: RMSE={off['rmse']:4.1f} corr={off['mean_corr']:.3f} SNR={off['true_snr_db']:+5.2f}dB ENOB={off['true_enob']:+.3f}b | "
             f"LIFT: {lift_db:+5.2f}dB ({lift_b:+.3f}b)"
         )
         log_data["checkpoints"].append({
-            "cp": cp, "cum_min": cum_min, "total_steps": total_steps,
+            "cp": cp_num, "cum_min": cum_min, "total_steps": total_steps,
             "m3_max": m3_max, "m8_max": m8_max,
             "m3_clamped": m3_clamped, "m8_clamped": m8_clamped,
             "m3_cos": round(m3_cos, 4), "m8_cos": round(m8_cos, 4),
@@ -409,6 +474,20 @@ def main():
         })
         with open(args.out_json, "w") as f:
             json.dump(log_data, f, indent=2)
+
+        # 10-minute record rollback: if no new ON ENOB record for rollback_patience_min, restore best record weights
+        if args.rollback_patience_min > 0.0:
+            if frz["true_enob"] > best_rec_enob:
+                best_rec_enob = float(frz["true_enob"])
+                best_rec_m3 = [row[:] for row in saved_m3]
+                best_rec_m8 = [row[:] for row in saved_m8]
+                best_rec_time_min = cum_min
+                print(f"  [*] NEW ON RECORD: {best_rec_enob:+.3f}b at t={cum_min:.1f}m (saved record weights)")
+            elif (cum_min - best_rec_time_min) >= args.rollback_patience_min:
+                saved_m3 = [row[:] for row in best_rec_m3]
+                saved_m8 = [row[:] for row in best_rec_m8]
+                best_rec_time_min = cum_min
+                print(f"  [↩] ROLLBACK ({args.rollback_patience_min:.0f}m without record): restored record weights ({best_rec_enob:+.3f}b)")
 
         # Clamp guard: allow a few clamped weights, stop if >max_clamped_frac stay clamped 2 CPs in a row
         if args.max_clamped_frac > 0.0:
