@@ -2169,12 +2169,21 @@ static inline int16_t maml_momentum_step_antiwindup(int16_t w_cur, int16_t w_nul
                                                     int16_t *vel_io, int32_t lim_q14,
                                                     uint16_t reg_lambda_q16) {
     int32_t step_w = rshift_rne((int32_t)g_avg * (int32_t)g_lr_inner_q16, 8);
+    /* [2026-12-21] Glitch/spike gradient guard (1 LSB = 128 Q1.14):
+     *   Normal step_w is ~10..30 Q1.14 (~0.1-0.25 LSB/batch). Clamping step_w
+     *   to +-128 (+-1.0 LSB) and v_new to +-256 (+-2.0 LSB) leaves normal
+     *   learning 100% untouched while preventing a single transient ADC/ColTIA
+     *   spike from throwing the entire matrix +-60 LSB in one window. */
+    if (step_w >  128) step_w =  128;
+    if (step_w < -128) step_w = -128;
     int32_t decay  = rshift_rne(((int32_t)w_cur - (int32_t)w_null) * (int32_t)reg_lambda_q16, 16);
     int32_t v_cur  = (int32_t)(*vel_io);
     int32_t v_dec  = (v_cur >= 0)
         ? ((v_cur * (int32_t)g_momentum_q16) >> 16)
         : -(((-v_cur) * (int32_t)g_momentum_q16) >> 16);
     int32_t v_new  = v_dec + step_w + decay;
+    if (v_new >  256) v_new =  256;
+    if (v_new < -256) v_new = -256;
     int32_t w_unclamped = (int32_t)w_cur - v_new;
     int32_t w_clamped   = w_unclamped;
     if (w_clamped >  lim_q14) w_clamped =  lim_q14;

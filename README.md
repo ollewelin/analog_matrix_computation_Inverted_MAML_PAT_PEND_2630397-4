@@ -56,6 +56,18 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🛠️ 2026-12-21 — Planned Hardware Upgrade: Replacing Triode MOSFETs (`DOX3134A` → `2SK3018` in SOT-323)
+To widen the linear triode operating window of the Dual-2T1C multiplier cells on future builds/rework, we plan to replace the current low-$R_{DS(on)}$ power-switch MOSFETs (**`DOX3134A`**, ~120 mΩ) with a drop-in small-signal MOSFET in the exact same **SOT-323** package:
+
+- **Primary candidate — `2SK3018` (SOT-323, 100 mA small-signal N-MOSFET):**
+  - **$R_{DS(on)} \approx 8\text{–}13\ \Omega$** (@ 2.5–4 V) — ~50–100× higher channel resistance than `DOX3134A`, spreading the `0–5 mA` operating current across a much wider, gentler $V_{GS}$ triode range.
+  - **$V_{GS(th)} = 0.8\text{–}1.5\text{ V}$** and low gate capacitance (**$C_{iss} \approx 13\text{ pF}$**), easy to drive for 2T1C refresh and Hadamard perturbation.
+  - *(Runner-up in SOT-323: `BSS138W` 1.5–6.0 Ω; avoid `2N7002W` on 3.3 V due to higher $V_{GS(th)} = 1.0\text{–}2.5\text{ V}$.)*
+- **Design notes for existing vs. next PCB revision:**
+  - **$V_{GS}$ headroom at 3.3 V:** With $V_S = 1.65\text{ V}$ and max gate voltage $3.1\text{ V}$ ($\max V_{GS} = 1.45\text{ V}$), parts at the upper end of $V_{GS(th)}$ (`1.4–1.5 V`) have tight headroom; lowering $V_S$ (e.g. to `~1.2 V`) or using a `4–5 V` weight-DAC rail on a future revision opens a wider, linear triode window.
+  - **Future 4-quadrant symmetry:** Like `DOX3134A`, `2SK3018` is a vertical MOSFET with an internal body diode; for a future clean-sheet PCB seeking fully symmetric 4-quadrant behavior without a body diode, a low-cost N-JFET such as **`MMBFJ113`** (SOT-23) is under consideration.
+  - *(Next step before ordering reels: LTspice sweep of `2SK3018` vs `DOX3134A` at $V_S = 1.65\text{ V}$, $V_{DS} = \pm 125\text{ mV}$.)*
+
 #### 🔬 2026-12-20 — Multi-Hour Convergence Testing (`5×6` 4-Quadrant Pedestal, `anchor_l2 = 1`, Clamp Guard)
 After fixing the single-supply `ColTIA` `0 V` (`-990 LSB`) bottom-rail clipping with a `5×6` Row-5 DC pedestal (`DAC_2[5] = -120`, `x_ref[5] = 0`) and adding a 2-checkpoint clamp guard (`max_clamped_frac = 0.25`) plus cumulative per-column `ÄKTA ENOB` monitoring in `live_gui_1stage_true_enob.py`, we are now running **multi-hour training tests** with different hyperparameters to determine whether genuine slow convergence emerges over hours or whether the fluctuations are statistical noise.
 
