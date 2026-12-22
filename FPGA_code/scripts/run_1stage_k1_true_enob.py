@@ -173,6 +173,7 @@ def main():
     ap.add_argument("--max-clamped-frac", type=float, default=0.25, help="Auto-stop if >frac of M3 or M8 weights are clamped for 2 consecutive CPs (0=off)")
     ap.add_argument("--rollback-patience-min", type=float, default=0.0, help="If >0, restore best CP weights if no new ON ENOB record for N minutes")
     ap.add_argument("--alt-freeze", type=int, default=0, help="1=alternating freeze per CP (odd CP: freeze M3/train M8, even CP: freeze M8/train M3)")
+    ap.add_argument("--m3-unlock-min", type=float, default=0.0, help="If >0, freeze M(3) and train ONLY M(8) for the first N minutes, then unlock M(3)")
     ap.add_argument("--jumper-mode", type=int, default=3, help="1=OFF, 2=Bypass Sigmoid(10) (linear M8 output), 3=Use Sigmoid(10)")
     ap.add_argument("--resume-json", default="", help="Resume exact alpha/beta/M3/M8/anchor from a previous run JSON without recalibrating")
     ap.add_argument("--w-center", type=int, default=8, help="Mean weight of 6x6 W_M33 matrix (8 for 4.0ms, 10 for 5.0ms)")
@@ -387,12 +388,18 @@ def main():
             load_weights_exact(c, saved_m3, saved_m8)
             time.sleep(0.05)
 
-        if args.alt_freeze:
+        elapsed_before_min = time_offset_min + (cp - 1) * (args.checkpoint_sec / 60.0)
+        if args.m3_unlock_min > 0.0 and elapsed_before_min < args.m3_unlock_min:
+            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
+            print(f"  [M8-ONLY] CP {cp} (t={elapsed_before_min:.1f}m < {args.m3_unlock_min:.1f}m): M(3) FROZEN, training ONLY M(8)")
+        elif args.alt_freeze:
             frz_m3 = 1 if (cp % 2 == 1) else 0
             frz_m8 = 0 if (cp % 2 == 1) else 1
             send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, frz_m3, frz_m8))
             print(f"  [ALT-FREEZE] CP {cp}: {'M(3) FROZEN, training M(8)' if frz_m3 else 'M(8) FROZEN, training M(3)'}")
         else:
+            if args.m3_unlock_min > 0.0 and abs(elapsed_before_min - args.m3_unlock_min) < (args.checkpoint_sec / 120.0):
+                print(f"  [M3-UNLOCK] CP {cp} (t={elapsed_before_min:.1f}m): Unlocking M(3) — training BOTH M(3) + M(8)!")
             send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 0, 0))
 
         t0 = time.time()

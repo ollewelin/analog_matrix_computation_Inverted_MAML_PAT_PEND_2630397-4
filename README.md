@@ -56,6 +56,26 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🔓 2026-12-22 — Causal 2-Layer Unlock Test (`R48` / `R38`): `M(8)` Only (`0–5 min`) vs. `M(3) + M(8)` (`5–22 min`)
+To test whether **Layer 1 (`M(3)`)** genuinely contributes nonlinear 2-layer compensation on top of **Layer 2 (`M(8)`)** when correcting the physical ~2× row-gain mismatch in `M(33)` Column 0 (`[0,0]` & `[1,0]` = `RU1C001UNTCL` vs. Rows 2–3 = `DOX3134A`), we froze `M(3)` for the first 5.0 minutes (`M(8)` only) and unlocked `M(3)` at `t = 5.0 min` (`--m3-unlock-min 5.0`, `checkpoint-sec 60`):
+
+![R38 Causal 2-Layer Test with Vertical Line at t=5.0 min](FPGA_code/docs/figures/fig_r38_m8_only_vs_m3_unlock_5m.png)
+
+- **Phase 1 (`0–5 min`, `M(8)` ONLY):** `6-col ON = +1.328 b` vs. `OFF = +1.057 b` (`+0.271 b` lift); disturbed Col 0 rose modestly from `-0.010 b → +0.412 b` (`corr = 0.824`) and plateaued.
+- **Phase 2 (`5–22 min`, `M(3)` UNLOCKED + `M(8)`):** Within 1 minute of unlocking `M(3)`, Col 0 jumped `+0.43 b → +1.40 b` (averaging **`+1.416 b`**, `corr = 0.945`, `~1.2 b` cumulative over all 20 min vs. `-0.054 b` `OFF`), while 6-col `ON` climbed to **`+1.723 b`** (peak `+1.974 b`, **`+0.688 b` / `+4.14 dB`** lift, `AC_RMSE 30.5 → 19.1 LSB`).
+- **Full Report (`R48`):** [R48_M8_ONLY_VS_M3_UNLOCK_5MIN_REPORT.pdf](FPGA_code/docs/R48_M8_ONLY_VS_M3_UNLOCK_5MIN_REPORT.pdf)
+- **Command Tested:**
+  ```bash
+  /home/olle/anaconda3/bin/python -u FPGA_code/scripts/run_1stage_k1_true_enob.py \
+    --cal-json FPGA_code/config/card1_4x6_4quad_r4r5_pedestal_3p5ms.json \
+    --jumper-mode 3 --delay-us 3500 --trim-ref 136 --trim-dac38 0 --dac2-zero -35 --x-span 40 \
+    --k-batch 16 --fhp-avg 1 --lr 0.035 --mom 0.5 --l2 320 --anchor-l2 0 \
+    --m3-shift 4 --m3-l2-scale 32 --w-clamp 45 --max-clamped-frac 0.25 --rollback-patience-min 0.0 \
+    --alt-freeze 0 --m3-unlock-min 5.0 --m3-diag-init 20 --rand-init 5 --m3-r6-mask 0x00 --m8-r6-mask 0x3F \
+    --frz-vecs 60 --off-vecs 40 --checkpoint-sec 60 --checkpoints 30 \
+    --out-json FPGA_code/logs/allday_1stage_k1/R38_30m_M8first5m_then_M3M8_4x6_K16_lr0p035_mom0p5_L2_320_m3shift4.json
+  ```
+
 #### 🧪 2026-12-22 — Preliminary Silicon Test (`R47`): Col-0 `RU1C001UNTCL` Mismatch — Active FHP (`LR = 0.035`) vs. Null Control (`LR = 0.0`)
 With only **`M(33)[0,0]`** and **`M(33)[1,0]`** reworked to `RU1C001UNTCL` (~2× higher gain) while the rest of `M(33)` and all of **`M(3)` / `M(8)`** still used `DOX3134A`, Column 0 experienced a real physical ~2× row-gain mismatch (`COMP OFF` Col 0 dropped to `~0.0 b`). We ran a matched 10-minute **Active FHP (`R37`, `LR = 0.035`)** vs. **Null Control (`LR = 0.0`)** comparison (`1` start-up cal, `4×6` R4+R5 pedestal, `anchor_l2 = 0`, `L2 = 320`, `Mom = 0.5`, `w_clamp = 45`, heaters OFF):
 
