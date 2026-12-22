@@ -56,6 +56,56 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🧪 2026-12-22 — Preliminary Silicon Test (`R47`): Col-0 `RU1C001UNTCL` Mismatch — Active FHP (`LR = 0.035`) vs. Null Control (`LR = 0.0`)
+With only **`M(33)[0,0]`** and **`M(33)[1,0]`** reworked to `RU1C001UNTCL` (~2× higher gain) while the rest of `M(33)` and all of **`M(3)` / `M(8)`** still used `DOX3134A`, Column 0 experienced a real physical ~2× row-gain mismatch (`COMP OFF` Col 0 dropped to `~0.0 b`). We ran a matched 10-minute **Active FHP (`R37`, `LR = 0.035`)** vs. **Null Control (`LR = 0.0`)** comparison (`1` start-up cal, `4×6` R4+R5 pedestal, `anchor_l2 = 0`, `L2 = 320`, `Mom = 0.5`, `w_clamp = 45`, heaters OFF):
+
+![R37 Active FHP vs Null Control and Col 0 Weight Trajectories](FPGA_code/docs/figures/fig_r37_active_vs_null_col0_weights.png)
+
+- **Matched 10-Min Results (`CP 1..5`, `t = 2..10 min`):**
+  - **Active FHP (`LR = 0.035`):** 6-col `COMP ON = +1.807 b` vs. `COMP OFF = +1.031 b` (**`+0.776 b` / `+4.67 dB` mean lift**, peaking at `+6.36 dB` at `12 min`); `AC_RMSE` dropped `32.9 → 19.1 LSB` (`-42%`), and disturbed Col 0 rose from **`+0.01 b` (`corr = 0.710`) → `+1.62 b` (`corr = 0.953`)**.
+  - **Null Control (`LR = 0.0`):** Weights stayed 100% frozen (`M3 max = 23`, `M8 max = 1`), `COMP ON = +1.019 b` vs. `COMP OFF = +1.130 b` (`-0.110 b` lift), and Col 0 stayed flat (`+0.03 b`).
+- **Transparency Note (Preliminary Status):** While the AI agent views this as strong preliminary evidence of Hadamard-FHP compensation, inventor **Olle Welin** remains **cautiously positive but not yet convinced** (having been misled by convincing-looking data in earlier rounds) and treats this strictly as a preliminary hypothesis pending full transistor replacement and explicit 3-way 2-layer ablation (`OFF` vs. `M(8)`-only vs. `M(3)+M(8)`).
+- **Full 4-Page Transparent Report:** [R47_CARD1_COL0_RU1C001_FHP_VS_NULL_PRELIMINARY_REPORT.pdf](FPGA_code/docs/R47_CARD1_COL0_RU1C001_FHP_VS_NULL_PRELIMINARY_REPORT.pdf)
+- **Exact Commands Tested (`R37` Active FHP vs. `LR = 0.0` Null Control):**
+  ```bash
+  # Active FHP (R37, LR=0.035)
+  /home/olle/anaconda3/bin/python -u FPGA_code/scripts/run_1stage_k1_true_enob.py \
+    --cal-json FPGA_code/config/card1_4x6_4quad_r4r5_pedestal_3p5ms.json \
+    --jumper-mode 3 --delay-us 3500 --trim-ref 136 --trim-dac38 0 --dac2-zero -35 --x-span 40 \
+    --k-batch 16 --fhp-avg 1 --lr 0.035 --mom 0.5 --l2 320 --anchor-l2 0 \
+    --m3-shift 4 --m3-l2-scale 32 --w-clamp 45 --max-clamped-frac 0.25 --rollback-patience-min 0.0 \
+    --alt-freeze 0 --m3-diag-init 20 --rand-init 5 --m3-r6-mask 0x00 --m8-r6-mask 0x3F \
+    --frz-vecs 60 --off-vecs 40 --checkpoint-sec 120 --checkpoints 90 \
+    --out-json FPGA_code/logs/allday_1stage_k1/R37_180m_4x6_R4R5ped_FHPavg1_K16_lr0p035_mom0p5_L2_320_m3shift4_eq7fix_r6lock_gclip.json
+
+  # Matched Null Control (LR=0.0, 10 min)
+  /home/olle/anaconda3/bin/python -u FPGA_code/scripts/run_1stage_k1_true_enob.py \
+    --cal-json FPGA_code/config/card1_4x6_4quad_r4r5_pedestal_3p5ms.json \
+    --jumper-mode 3 --delay-us 3500 --trim-ref 136 --trim-dac38 0 --dac2-zero -35 --x-span 40 \
+    --k-batch 16 --fhp-avg 1 --lr 0.0 --mom 0.5 --l2 320 --anchor-l2 0 \
+    --m3-shift 4 --m3-l2-scale 32 --w-clamp 45 --max-clamped-frac 0.25 --rollback-patience-min 0.0 \
+    --alt-freeze 0 --m3-diag-init 20 --rand-init 5 --m3-r6-mask 0x00 --m8-r6-mask 0x3F \
+    --frz-vecs 60 --off-vecs 40 --checkpoint-sec 120 --checkpoints 5 \
+    --out-json FPGA_code/logs/allday_1stage_k1/R37_NULL_CONTROL_lr0p0_4x6_R4R5ped_FHPavg1_K16_L2_320_m3shift4_eq7fix_r6lock_gclip.json
+  ```
+
+#### 🔬 2026-12-22 — Silicon Bench Test: `RU1C001UNTCL` vs. `DOX3134A` (`M(33)` Col 0 vs. Col 1)
+To test an immediate drop-in small-signal MOSFET upgrade on **Card 1**, we replaced the `DOX3134A` transistors in two Dual-2T1C multiplier cells (**`M(33)[0,0]`** and **`M(33)[1,0]`**, Column 0) with **ROHM `RU1C001UNTCL`** and benchmarked them side-by-side against the original **`DOX3134A`** cells (**`M(33)[0,1]`** and **`M(33)[1,1]`**, Column 1) with Col 0 & Col 1 compensation jumpers removed (`TRIM_REF = 135`, `t = 3.5 ms`).
+
+![Sweep A — RU1C001UNTCL vs DOX3134A (Shared Y-Scale, W = -45..+45)](FPGA_code/docs/figures/fig_ru1c001_vs_dox3134a_sweepA_w45_trim135.png)
+
+![RU1C001UNTCL vs DOX3134A Overlay Comparison](FPGA_code/docs/figures/fig_ru1c001_vs_dox3134a_overlay_solid_vs_dashed.png)
+
+- **Key Measured Results (`R46` Report):**
+  - **~2× stronger X-multiplier gain:** `peak dY/dW = 33.6–38.0 LSB/LSB` (`RU1C001UNTCL`) vs. `14.2–19.5 LSB/LSB` (`DOX3134A`), with higher positive-X swing and cleaner left/right symmetry (`|ΔY+|/|ΔY-| = 0.70–0.82` vs. `0.52–0.68`).
+  - **Razor-flat `W = 0` baseline:** Nearly flat across `X = -120..+120` (eliminating the ~200 LSB S-bend leakage seen on `DOX3134A`).
+  - **Tight cell-to-cell matching:** `[0,0]` and `[1,0]` match within ~10% in swing (`1533` vs. `1846 LSB`, `R² = 0.8104` / `0.8177`), compared to ~50–60% spread on `DOX3134A` (`2155` vs. `1267 LSB`, `R² = 0.7626` / `0.7899`).
+  - **Honest limitation:** Single-supply `ColTIA` bottom-rail clipping (`-950 LSB` = `0.0 V`) still dominates large-signal `R²`, and `RU1C001UNTCL`'s active triode knee is narrower (`W ∈ [-30, +30]`), so `w_clamp` should be tuned around `±35 LSB` when deployed.
+- **Next Hardware Plan (Rework `M(3)` & `M(8)` First):**
+  - **Goal:** Achieve a clear, unmistakable **COMP ON (`M(3)+M(8)`) vs. COMP OFF** separation in the `2.0–2.5 bit` ENOB regime (and clean ablation when toggling `M(3)` and `M(8)`).
+  - **Plan:** Order ~250–300 `RU1C001UNTCL` (SOT-323) transistors and solder them into **`M(3)`** (`8×6 = 48` cells = 96 pcs) and **`M(8)`** (`7×6 = 42` cells = 84 pcs) first, while initially keeping **`M(33)`** mostly original as a non-linear reference so the compensation network has a clear residual error to correct, with `w_clamp ≈ ±35 LSB` and a 3-way evaluation (`OFF` vs. `M(8)`-only vs. `M(3)+M(8)`).
+- **Full 3-Page Comparison Report & Plots:** [R46_RU1C001UNTCL_VS_DOX3134A_COMPARISON_REPORT.pdf](FPGA_code/docs/R46_RU1C001UNTCL_VS_DOX3134A_COMPARISON_REPORT.pdf)
+
 #### 🛠️ 2026-12-21 — Planned Hardware Upgrade: Replacing Triode MOSFETs (`DOX3134A` → `2SK3018` in SOT-323)
 To widen the linear triode operating window of the Dual-2T1C multiplier cells on future builds/rework, we plan to replace the current low-$R_{DS(on)}$ power-switch MOSFETs (**`DOX3134A`**, ~120 mΩ) with a drop-in small-signal MOSFET in the exact same **SOT-323** package:
 

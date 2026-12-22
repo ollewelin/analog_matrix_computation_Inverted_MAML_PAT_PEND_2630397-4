@@ -185,7 +185,7 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out_json)), exist_ok=True)
-    lr_q10 = max(1, int(round(args.lr * 1024.0)))
+    lr_q10 = 0 if args.lr <= 0.0 else max(1, int(round(args.lr * 1024.0)))
     mom_q16 = max(0, min(64500, int(round(args.mom * 65536.0))))
 
     # Load 36-cell calibrated W_phys + clean digital target matrix W_ideal_int!
