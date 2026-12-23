@@ -74,6 +74,13 @@ def main():
                                  color="#10b981", alpha=0.22, interpolate=True)
             ax_enob.fill_between(t_x, off_enob, on_enob, where=(np.array(on_enob) < np.array(off_enob)),
                                  color="#ef4444", alpha=0.18, interpolate=True)
+            tr_curve = d.get("t120_trend_curve", [])
+            if tr_curve:
+                tr_t = [p["t_min"] for p in tr_curve]
+                tr_e = [p["enob"] for p in tr_curve]
+                tr_cnt = sum(p["cnt"] for p in tr_curve)
+                ax_enob.plot(tr_t, tr_e, color="#facc15", linewidth=2.2, marker=".", markersize=4,
+                             label=f"T120 Fine Trend ({len(tr_curve)} bins, {tr_cnt} vecs)")
             last = cps[-1]
             ax_enob.set_title(
                 f"ÄKTA ENOB = log2(sig_RMS/RMSE) | Now: ON={last['frz']['true_enob']:+.3f}b vs OFF={last['off']['true_enob']:+.3f}b "

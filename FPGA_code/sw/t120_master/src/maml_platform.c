@@ -461,13 +461,20 @@ static uint8_t  g_dac_row8_code      = 128u;  /* DAC2_D_ROW8 (w34[7], TRIM_REF) 
 static uint8_t  g_trim_ref_dac_code  = 128u;  /* Persistent TRIM_REF DAC code (0..255) */
 static int8_t   g_dac2_zero_offset   = 0;     /* Physical DAC_2 center offset (-80..+80), 0=128 */
 static uint8_t  g_x_span_override    = 0u;    /* If >0, overrides max_span (e.g. 45 for [-80..+10]) */
-static uint8_t  g_row5_pedestal_en   = 0u;    /* 0=6x6, 1=5x6 (Row 5 pedestal), 2=4x6 (Rows 4+5 pedestal) */
+static uint8_t  g_row5_pedestal_en   = 0u;    /* 0=6x6, 1=5x6 (Row 5 pedestal), 2=4x6 (Rows 4+5 pedestal), 3=2x6 (Rows 0+1 active, 2+3 zeroed, 4+5 pedestal) */
 static int8_t   g_row5_pedestal_dac2 = 0;     /* Physical DAC_2 offset for pedestal rows (-120..+120) */
 static uint8_t  g_freeze_m3_train    = 0u;    /* 1 = freeze M(3) weight updates (alternating freeze mode) */
 static uint8_t  g_freeze_m8_train    = 0u;    /* 1 = freeze M(8) weight updates (alternating freeze mode) */
 static uint8_t  g_auto_random_data   = 0u;    /* Autonomous 100 Hz white-noise In-Data generator */
 static uint8_t  g_hw_auto_mode       = 0u;    /* 1 = Pure Verilog 10.000000 ms Autonomous Frame Engine active */
 static uint32_t g_last_hw_frame_seq  = 0u;
+
+#define MAML_TREND_BINS 120u
+static uint64_t g_trend_sig_sum[MAML_TREND_BINS];
+static uint64_t g_trend_loss_sum[MAML_TREND_BINS];
+static uint32_t g_trend_cnt[MAML_TREND_BINS];
+static uint8_t  g_trend_en      = 0u;
+static uint8_t  g_trend_cur_bin = 0u;
 
 static inline uint32_t pack4_bitrev(uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b3) {
     return ((uint32_t)bitrev8(b0)) |
@@ -836,6 +843,11 @@ static void maml_generate_new_white_noise_ref(void) {
         if ((g_row5_pedestal_en == 1u && i == 5) || (g_row5_pedestal_en >= 2u && i >= 4)) {
             g_tel.x_ref[i] = 0;
             d2_codes[i]    = off_to_dac_u8((int32_t)g_row5_pedestal_dac2);
+            continue;
+        }
+        if (g_row5_pedestal_en == 3u && i >= 2) {
+            g_tel.x_ref[i] = 0;
+            d2_codes[i]    = off_to_dac_u8((int32_t)g_dac2_zero_offset);
             continue;
         }
         if (val[i] > max_span)  val[i] = max_span;
@@ -2169,21 +2181,19 @@ static inline int16_t maml_momentum_step_antiwindup(int16_t w_cur, int16_t w_nul
                                                     int16_t *vel_io, int32_t lim_q14,
                                                     uint16_t reg_lambda_q16) {
     int32_t step_w = rshift_rne((int32_t)g_avg * (int32_t)g_lr_inner_q16, 8);
-    /* [2026-12-21] Glitch/spike gradient guard (1 LSB = 128 Q1.14):
-     *   Normal step_w is ~10..30 Q1.14 (~0.1-0.25 LSB/batch). Clamping step_w
-     *   to +-128 (+-1.0 LSB) and v_new to +-256 (+-2.0 LSB) leaves normal
-     *   learning 100% untouched while preventing a single transient ADC/ColTIA
-     *   spike from throwing the entire matrix +-60 LSB in one window. */
-    if (step_w >  128) step_w =  128;
-    if (step_w < -128) step_w = -128;
+    /* [2026-12-23] Glitch/spike gradient guard (1 LSB = 128 Q1.14):
+     *   Clamp step_w and v_new to +-384 (+-3.0 LSB/batch) to allow fast free
+     *   weight exploration (e.g. L2=0) while still blocking +-60 LSB spikes. */
+    if (step_w >  384) step_w =  384;
+    if (step_w < -384) step_w = -384;
     int32_t decay  = rshift_rne(((int32_t)w_cur - (int32_t)w_null) * (int32_t)reg_lambda_q16, 16);
     int32_t v_cur  = (int32_t)(*vel_io);
     int32_t v_dec  = (v_cur >= 0)
         ? ((v_cur * (int32_t)g_momentum_q16) >> 16)
         : -(((-v_cur) * (int32_t)g_momentum_q16) >> 16);
     int32_t v_new  = v_dec + step_w + decay;
-    if (v_new >  256) v_new =  256;
-    if (v_new < -256) v_new = -256;
+    if (v_new >  384) v_new =  384;
+    if (v_new < -384) v_new = -384;
     int32_t w_unclamped = (int32_t)w_cur - v_new;
     int32_t w_clamped   = w_unclamped;
     if (w_clamped >  lim_q14) w_clamped =  lim_q14;
@@ -2277,6 +2287,11 @@ static void maml_execute_strata_batch(uint8_t k_batch, uint8_t num_strata,
                     sv += (uint64_t)((int64_t)ds * (int64_t)ds);
                 }
                 sig_var_accum += sv;
+                if (g_trend_en && g_lr_inner_q16 > 0u && g_trend_cur_bin < MAML_TREND_BINS) {
+                    g_trend_sig_sum[g_trend_cur_bin]  += sv;
+                    g_trend_loss_sum[g_trend_cur_bin] += (uint64_t)g_tel.loss_total_milli;
+                    g_trend_cnt[g_trend_cur_bin]++;
+                }
             }
             batch_clip_mask |= g_col_clip_mask;
 
@@ -3561,6 +3576,56 @@ uint16_t maml_handle_udp_command(const uint8_t *req, uint16_t req_len,
                     g_freeze_m8_train = req[7] ? 1u : 0u;
                     if (g_freeze_m3_train) memset(g_vel_m3_q14, 0, sizeof(g_vel_m3_q14));
                     if (g_freeze_m8_train) memset(g_vel_m8_q14, 0, sizeof(g_vel_m8_q14));
+                } else if (subcmd == 18 && req_len >= 9) {
+                    /* Configure on-chip 120-bin fine-grained training trend accumulator:
+                     *   req[6] = action (0=reset all bins for continue_trend=0, 1=keep RAM for continue_trend=1)
+                     *   req[7] = current active bin (0..119)
+                     *   req[8] = enable flag (0/1) */
+                    if (req[6] == 0u) {
+                        memset(g_trend_sig_sum,  0, sizeof(g_trend_sig_sum));
+                        memset(g_trend_loss_sum, 0, sizeof(g_trend_loss_sum));
+                        memset(g_trend_cnt,      0, sizeof(g_trend_cnt));
+                    }
+                    g_trend_cur_bin = (req[7] < MAML_TREND_BINS) ? req[7] : (uint8_t)(MAML_TREND_BINS - 1u);
+                    g_trend_en      = req[8] ? 1u : 0u;
+                } else if (subcmd == 19 && req_len >= 7) {
+                    /* Read out up to 20 trend bins starting at req[6] (408 bytes max) */
+                    uint8_t sb = req[6];
+                    if (sb >= MAML_TREND_BINS) sb = (uint8_t)(MAML_TREND_BINS - 1u);
+                    uint8_t nb = (uint8_t)(MAML_TREND_BINS - sb);
+                    if (nb > 20u) nb = 20u;
+                    uint16_t need = (uint16_t)(8u + (uint16_t)nb * 20u);
+                    if (resp_max >= need) {
+                        typedef struct __attribute__((packed)) {
+                            uint32_t magic;
+                            uint8_t  msg_type;
+                            uint8_t  start_bin;
+                            uint8_t  num_bins;
+                            uint8_t  rsv;
+                        } trend_hdr_t;
+                        typedef struct __attribute__((packed)) {
+                            uint64_t sig_sum;
+                            uint64_t loss_sum;
+                            uint32_t cnt;
+                        } trend_bin_t;
+                        trend_hdr_t hdr;
+                        hdr.magic     = MAML_MAGIC;
+                        hdr.msg_type  = 0x9E;
+                        hdr.start_bin = sb;
+                        hdr.num_bins  = nb;
+                        hdr.rsv       = g_trend_cur_bin;
+                        memcpy(resp_buf, &hdr, sizeof(hdr));
+                        for (uint8_t k = 0u; k < nb; k++) {
+                            trend_bin_t b;
+                            b.sig_sum  = g_trend_sig_sum[sb + k];
+                            b.loss_sum = g_trend_loss_sum[sb + k];
+                            b.cnt      = g_trend_cnt[sb + k];
+                            memcpy(resp_buf + 8u + (uint16_t)k * 20u, &b, sizeof(b));
+                        }
+                        t20_sync_heater_and_wdog();
+                        maml_sync_shadow_bytes();
+                        return need;
+                    }
                 }
             }
             t20_sync_heater_and_wdog();

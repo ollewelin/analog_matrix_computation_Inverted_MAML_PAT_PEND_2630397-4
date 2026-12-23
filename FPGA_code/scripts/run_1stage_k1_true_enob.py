@@ -82,6 +82,33 @@ def config_best_ckpt(c: MamlUdpClient, action: int, anchor_l2: int) -> None:
     send_binary_reliable(c, 0x1E, struct.pack("<BBB", 12, action, anchor_l2))
 
 
+def set_t120_trend(c: MamlUdpClient, action: int, cur_bin: int, enable: int) -> None:
+    """0x1E subcmd 18: action 0=reset RAM (continue_trend=0), 1=keep RAM (continue_trend=1)."""
+    send_binary_reliable(c, 0x1E, struct.pack("<BBBB", 18, int(action) & 0xFF, int(cur_bin) & 0xFF, int(enable) & 0xFF))
+
+
+def read_t120_trend(c: MamlUdpClient, n_bins: int = 120) -> list:
+    """0x1E subcmd 19: read out T120 on-chip 120-bin fine-grained training trend curve."""
+    bins = []
+    for sb in range(0, min(120, n_bins), 20):
+        drain_udp(c)
+        raw = c._send_binary(0x1E, struct.pack("<BB", 19, sb))
+        if not raw or len(raw) < 8:
+            break
+        magic, mtype, start_b, nb, _ = struct.unpack("<IBBBB", raw[:8])
+        if mtype != 0x9E:
+            break
+        for k in range(nb):
+            off = 8 + k * 20
+            if off + 20 > len(raw):
+                break
+            sig_sum, loss_sum, cnt = struct.unpack("<QQI", raw[off:off + 20])
+            enob = round(0.5 * math.log2(sig_sum / max(loss_sum, 1)), 4) if (cnt > 0 and sig_sum > 0 and loss_sum > 0) else None
+            snr = round(10.0 * math.log10(sig_sum / max(loss_sum, 1)), 2) if (cnt > 0 and sig_sum > 0 and loss_sum > 0) else None
+            bins.append({"bin": start_b + k, "cnt": cnt, "sig_sum": sig_sum, "loss_sum": loss_sum, "enob": enob, "snr_db": snr})
+    return bins
+
+
 def read_spot(c: MamlUdpClient) -> dict:
     drain_udp(c)
     raw = c._send_binary(0x1E, struct.pack("<B", 11))
@@ -174,6 +201,11 @@ def main():
     ap.add_argument("--rollback-patience-min", type=float, default=0.0, help="If >0, restore best CP weights if no new ON ENOB record for N minutes")
     ap.add_argument("--alt-freeze", type=int, default=0, help="1=alternating freeze per CP (odd CP: freeze M3/train M8, even CP: freeze M8/train M3)")
     ap.add_argument("--m3-unlock-min", type=float, default=0.0, help="If >0, freeze M(3) and train ONLY M(8) for the first N minutes, then unlock M(3)")
+    ap.add_argument("--m3-reset-min", type=float, default=0.0, help="If >0, at this minute save M(3) and reset M(3) back to start weights (frozen)")
+    ap.add_argument("--m3-restore-min", type=float, default=0.0, help="If >0, at this minute restore saved M(3) weights and unlock M(3) again")
+    ap.add_argument("--both-reset-freeze-min", type=float, default=0.0, help="If >0, at this minute reset BOTH M(3) and M(8) to start weights and freeze both")
+    ap.add_argument("--continue-trend", type=int, default=0, help="0=reset T120 on-chip trend RAM at start, 1=keep & accumulate onto previous runs in T120 RAM")
+    ap.add_argument("--trend-bins", type=int, default=120, help="Number of T120 on-chip trend bins across the run (1..120)")
     ap.add_argument("--jumper-mode", type=int, default=3, help="1=OFF, 2=Bypass Sigmoid(10) (linear M8 output), 3=Use Sigmoid(10)")
     ap.add_argument("--resume-json", default="", help="Resume exact alpha/beta/M3/M8/anchor from a previous run JSON without recalibrating")
     ap.add_argument("--w-center", type=int, default=8, help="Mean weight of 6x6 W_M33 matrix (8 for 4.0ms, 10 for 5.0ms)")
@@ -375,21 +407,62 @@ def main():
     best_rec_m3 = [row[:] for row in saved_m3]
     best_rec_m8 = [row[:] for row in saved_m8]
     best_rec_time_min = time_offset_min
+    m3_start_snapshot = [row[:] for row in saved_m3]
+    m8_start_snapshot = [row[:] for row in saved_m8]
+    m3_saved_before_reset = None
+    m3_reset_active = False
+    both_reset_active = False
     if resume_data and resume_data.get("checkpoints"):
+        m3_start_snapshot = [row[:] for row in resume_data["checkpoints"][0]["w_m3"]]
+        m8_start_snapshot = [row[:] for row in resume_data["checkpoints"][0]["w_m8"]]
         best_cp_item = max(resume_data["checkpoints"], key=lambda x: x["frz"]["true_enob"])
         best_rec_enob = float(best_cp_item["frz"]["true_enob"])
         best_rec_m3 = [row[:] for row in best_cp_item["w_m3"]]
         best_rec_m8 = [row[:] for row in best_cp_item["w_m8"]]
         best_rec_time_min = float(best_cp_item["cum_min"])
 
+    # Initialize T120 on-chip fine-grained trend accumulator (0=reset for Run 1, 1=continue/average in RAM)
+    n_trend_bins = max(1, min(120, args.trend_bins))
+    total_run_sec = max(1.0, args.checkpoints * args.checkpoint_sec)
+    set_t120_trend(c, 1 if args.continue_trend else 0, 0, 1)
+    last_trend_bin = 0
+    print(f"[*] T120 On-Chip Trend Curve: continue_trend={args.continue_trend} ({'KEEP & AVERAGE RAM' if args.continue_trend else 'RESET RAM'}), bins={n_trend_bins}")
+
     for cp in range(1, args.checkpoints + 1):
+        elapsed_before_min = time_offset_min + (cp - 1) * (args.checkpoint_sec / 60.0)
+        # Handle timed BOTH M(3)+M(8) reset-to-start-and-freeze (e.g. 25-30m sanity check)
+        if args.both_reset_freeze_min > 0.0 and elapsed_before_min >= args.both_reset_freeze_min:
+            if not both_reset_active:
+                saved_m3 = [row[:] for row in m3_start_snapshot]
+                saved_m8 = [row[:] for row in m8_start_snapshot]
+                both_reset_active = True
+                m3_reset_active = False
+                print(f"  [BOTH-RESET-FREEZE] CP {cp} (t={elapsed_before_min:.1f}m): Reset BOTH M(3) & M(8) -> start weights (BOTH FROZEN)")
+        # Handle timed M(3) reset-to-start -> restore-and-unlock ablation (e.g. 20-25m reset, 25-30m restore)
+        elif args.m3_reset_min > 0.0 and args.m3_restore_min > args.m3_reset_min:
+            if (not m3_reset_active) and elapsed_before_min >= args.m3_reset_min and elapsed_before_min < args.m3_restore_min:
+                m3_saved_before_reset = [row[:] for row in saved_m3]
+                saved_m3 = [row[:] for row in m3_start_snapshot]
+                m3_reset_active = True
+                print(f"  [M3-RESET-START] CP {cp} (t={elapsed_before_min:.1f}m): Saved M(3) & reset M(3) -> start weights (FROZEN until {args.m3_restore_min:.1f}m)")
+            elif m3_reset_active and elapsed_before_min >= args.m3_restore_min:
+                if m3_saved_before_reset is not None:
+                    saved_m3 = [row[:] for row in m3_saved_before_reset]
+                m3_reset_active = False
+                print(f"  [M3-RESTORE-ON] CP {cp} (t={elapsed_before_min:.1f}m): Restored saved M(3) weights & unlocked M(3)!")
+
         # Restore exact weights from previous checkpoint (NO RESET!)
-        if cp > 1 or (resume_data and resume_data.get("checkpoints")):
+        if cp > 1 or (resume_data and resume_data.get("checkpoints")) or m3_reset_active or both_reset_active:
             load_weights_exact(c, saved_m3, saved_m8)
             time.sleep(0.05)
 
-        elapsed_before_min = time_offset_min + (cp - 1) * (args.checkpoint_sec / 60.0)
-        if args.m3_unlock_min > 0.0 and elapsed_before_min < args.m3_unlock_min:
+        if both_reset_active:
+            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 1))
+            print(f"  [BOTH-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): BOTH M(3) & M(8) at start weights (FROZEN)")
+        elif m3_reset_active:
+            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
+            print(f"  [M3-RESET-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): M(3) at start weights (FROZEN), M(8) active")
+        elif args.m3_unlock_min > 0.0 and elapsed_before_min < args.m3_unlock_min:
             send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
             print(f"  [M8-ONLY] CP {cp} (t={elapsed_before_min:.1f}m < {args.m3_unlock_min:.1f}m): M(3) FROZEN, training ONLY M(8)")
         elif args.alt_freeze:
@@ -405,6 +478,11 @@ def main():
         t0 = time.time()
         last_telem = None
         while (time.time() - t0) < args.checkpoint_sec:
+            cur_elapsed_sec = (cp - 1) * args.checkpoint_sec + (time.time() - t0)
+            cur_bin = min(n_trend_bins - 1, int((cur_elapsed_sec / total_run_sec) * n_trend_bins))
+            if cur_bin != last_trend_bin:
+                last_trend_bin = cur_bin
+                set_t120_trend(c, 1, cur_bin, 1)
             drain_udp(c)
             raw = c._send_binary(MAML_CMD_BATCH_STEP, pkt_trn)
             if raw and len(raw) >= c.TELEM_SIZE:
@@ -453,6 +531,7 @@ def main():
         prev_w3_vec, prev_w8_vec = w3_vec.copy(), w8_vec.copy()
 
         # 1) Evaluate COMP ON (FRZ, LR=0)
+        set_t120_trend(c, 1, last_trend_bin, 0)  # Pause trend accumulation during eval
         frz = evaluate_fresh_vectors(c, W, alp, bet, args.delay_us, n_vecs=args.frz_vecs)
 
         # 2) Switch COMP OFF and evaluate just a few OFF samples
@@ -479,6 +558,16 @@ def main():
             "lift_snr_db": lift_db, "lift_enob": lift_b,
             "w_m3": saved_m3, "w_m8": saved_m8,
         })
+        try:
+            tr_bins = read_t120_trend(c, n_trend_bins)
+            bin_min = (total_run_sec / n_trend_bins) / 60.0
+            log_data["t120_trend_curve"] = [
+                {"t_min": round((b["bin"] + 0.5) * bin_min, 3), **b}
+                for b in tr_bins if b["cnt"] > 0 and b["enob"] is not None
+            ]
+        except Exception as e:
+            print(f"  [!] T120 trend readout warning: {e}")
+        set_t120_trend(c, 1, last_trend_bin, 1)  # Re-enable trend accumulation for next CP
         with open(args.out_json, "w") as f:
             json.dump(log_data, f, indent=2)
 
