@@ -54,6 +54,22 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🔥 2026-12-23 — `2×6` Matrix 50% Thermal Stress & Causal Layer-Isolation (`R49` / `H01` & `R50` / `H02`)
+After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Rows 2–3 held at `X_cross = -35`, Rows 4–5 at `DAC_2 = -120`, and `M(33)[0,0]`/`[1,0]` `RU1C001UNTCL` calibrated `[+21, -6]`) raises baseline `COMP OFF` to `+1.75–2.00 b` (`Col 0 = +1.94–2.14 b`), we injected a **50% thermal disturbance at `t = 10.0 min`** (`--heat-on-min 10.0 --heat-pct 50`, single start-up calibration only, `L2 = 0`, `±3 LSB/batch` step guard, `--rand-init 0`, `120`-bin T120 on-chip fine trend):
+
+![R49 H01 5-Phase Thermal Compensation](FPGA_code/docs/figures/fig_h01_2x6_heat50_phases.png)
+
+![R50 H02 7-Phase Causal Layer-Isolation](FPGA_code/docs/figures/fig_h02_2x6_layer_iso_phases.png)
+
+- **`R49` (`H01`, 40 min, 222,896 T120 vectors):**
+  - Turning on `50%` heat at `10 min` crashed `COMP OFF` from `+1.96 b` down to **`-0.860 b`** (`AC_RMSE = 23.4 LSB`), while `COMP ON` held **`+1.911 b`** (`10–20 min`, `+2.322 b` lift) and **`+2.045 b`** (`20–35 min`, **`+2.905 b` / `+17.5 dB` lift**, cutting pure `AC_RMSE` in half `23.4 → 10.9 LSB`). Resetting both layers to start weights at `35–40 min` immediately collapsed `ON` to `-0.996 b` (`= OFF`).
+  - **Report:** [R49_H01_2X6_HEAT50_T120_TREND_REPORT.pdf](FPGA_code/docs/R49_H01_2X6_HEAT50_T120_TREND_REPORT.pdf)
+- **`R50` (`H02`, 40 min, 221,968 T120 vectors — Layer 1 vs. Layer 2 Isolation):**
+  - **`10–15 min` (`M(3)` ONLY while `M(8)` held frozen at `t = 10m` weights):** `COMP OFF` dropped `+1.834 → +0.084 b`, while **`M(3)` alone adapted (`35 → 45 LSB`) and held `ON = +1.955 b`** (`+1.673 b` / `+10.1 dB` lift, `T120 = +1.897 b`).
+  - **`25–30 min` (`M(3)` ONLY from start with `M(8) = 0`):** `ON = -0.703 b` (`= OFF`), proving Eq. 4 (`dx8 = W_m8 · σ2' · err49 = 0` when `M(8) = 0`).
+  - **`30–35 min` (`M(8)` ONLY from start with `M(3) = diag 20`):** Recovered in 1 minute to `+1.628 b`, peaking at **`+2.343 b`** (`+3.147 b` / `+18.95 dB` lift, `RMSE = 11.0 LSB`, `corr = 0.983`).
+  - **Report:** [R50_H02_2X6_LAYER_ISOLATION_HEAT50_REPORT.pdf](FPGA_code/docs/R50_H02_2X6_LAYER_ISOLATION_HEAT50_REPORT.pdf)
+
 #### 🔓 2026-12-22 — Causal 2-Layer Unlock Test (`R48` / `R38`): `M(8)` Only (`0–5 min`) vs. `M(3) + M(8)` (`5–22 min`)
 To test whether **Layer 1 (`M(3)`)** genuinely contributes nonlinear 2-layer compensation on top of **Layer 2 (`M(8)`)** when correcting the physical ~2× row-gain mismatch in `M(33)` Column 0 (`[0,0]` & `[1,0]` = `RU1C001UNTCL` vs. Rows 2–3 = `DOX3134A`), we froze `M(3)` for the first 5.0 minutes (`M(8)` only) and unlocked `M(3)` at `t = 5.0 min` (`--m3-unlock-min 5.0`, `checkpoint-sec 60`):
 

@@ -206,6 +206,9 @@ def main():
     ap.add_argument("--both-reset-freeze-min", type=float, default=0.0, help="If >0, at this minute reset BOTH M(3) and M(8) to start weights and freeze both")
     ap.add_argument("--continue-trend", type=int, default=0, help="0=reset T120 on-chip trend RAM at start, 1=keep & accumulate onto previous runs in T120 RAM")
     ap.add_argument("--trend-bins", type=int, default=120, help="Number of T120 on-chip trend bins across the run (1..120)")
+    ap.add_argument("--heat-on-min", type=float, default=-1.0, help="If >=0, turn ON heaters at this minute")
+    ap.add_argument("--heat-pct", type=int, default=50, help="Heater duty percentage (0..100) when --heat-on-min triggers")
+    ap.add_argument("--h02-schedule", type=int, default=0, help="1=H02 layer-isolation schedule: 0-5m M8, 5-10m M3+M8, 10-15m M3-only (M8 held), 15-25m M3+M8, 25-30m M3-only (both rst), 30-35m M8-only (both rst), 35-40m both-rst-frozen")
     ap.add_argument("--jumper-mode", type=int, default=3, help="1=OFF, 2=Bypass Sigmoid(10) (linear M8 output), 3=Use Sigmoid(10)")
     ap.add_argument("--resume-json", default="", help="Resume exact alpha/beta/M3/M8/anchor from a previous run JSON without recalibrating")
     ap.add_argument("--w-center", type=int, default=8, help="Mean weight of 6x6 W_M33 matrix (8 for 4.0ms, 10 for 5.0ms)")
@@ -426,54 +429,93 @@ def main():
     total_run_sec = max(1.0, args.checkpoints * args.checkpoint_sec)
     set_t120_trend(c, 1 if args.continue_trend else 0, 0, 1)
     last_trend_bin = 0
+    heaters_active = False
     print(f"[*] T120 On-Chip Trend Curve: continue_trend={args.continue_trend} ({'KEEP & AVERAGE RAM' if args.continue_trend else 'RESET RAM'}), bins={n_trend_bins}")
 
     for cp in range(1, args.checkpoints + 1):
         elapsed_before_min = time_offset_min + (cp - 1) * (args.checkpoint_sec / 60.0)
-        # Handle timed BOTH M(3)+M(8) reset-to-start-and-freeze (e.g. 25-30m sanity check)
-        if args.both_reset_freeze_min > 0.0 and elapsed_before_min >= args.both_reset_freeze_min:
-            if not both_reset_active:
-                saved_m3 = [row[:] for row in m3_start_snapshot]
-                saved_m8 = [row[:] for row in m8_start_snapshot]
-                both_reset_active = True
-                m3_reset_active = False
-                print(f"  [BOTH-RESET-FREEZE] CP {cp} (t={elapsed_before_min:.1f}m): Reset BOTH M(3) & M(8) -> start weights (BOTH FROZEN)")
-        # Handle timed M(3) reset-to-start -> restore-and-unlock ablation (e.g. 20-25m reset, 25-30m restore)
-        elif args.m3_reset_min > 0.0 and args.m3_restore_min > args.m3_reset_min:
-            if (not m3_reset_active) and elapsed_before_min >= args.m3_reset_min and elapsed_before_min < args.m3_restore_min:
-                m3_saved_before_reset = [row[:] for row in saved_m3]
-                saved_m3 = [row[:] for row in m3_start_snapshot]
-                m3_reset_active = True
-                print(f"  [M3-RESET-START] CP {cp} (t={elapsed_before_min:.1f}m): Saved M(3) & reset M(3) -> start weights (FROZEN until {args.m3_restore_min:.1f}m)")
-            elif m3_reset_active and elapsed_before_min >= args.m3_restore_min:
-                if m3_saved_before_reset is not None:
-                    saved_m3 = [row[:] for row in m3_saved_before_reset]
-                m3_reset_active = False
-                print(f"  [M3-RESTORE-ON] CP {cp} (t={elapsed_before_min:.1f}m): Restored saved M(3) weights & unlocked M(3)!")
-
-        # Restore exact weights from previous checkpoint (NO RESET!)
-        if cp > 1 or (resume_data and resume_data.get("checkpoints")) or m3_reset_active or both_reset_active:
-            load_weights_exact(c, saved_m3, saved_m8)
-            time.sleep(0.05)
-
-        if both_reset_active:
-            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 1))
-            print(f"  [BOTH-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): BOTH M(3) & M(8) at start weights (FROZEN)")
-        elif m3_reset_active:
-            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
-            print(f"  [M3-RESET-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): M(3) at start weights (FROZEN), M(8) active")
-        elif args.m3_unlock_min > 0.0 and elapsed_before_min < args.m3_unlock_min:
-            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
-            print(f"  [M8-ONLY] CP {cp} (t={elapsed_before_min:.1f}m < {args.m3_unlock_min:.1f}m): M(3) FROZEN, training ONLY M(8)")
-        elif args.alt_freeze:
-            frz_m3 = 1 if (cp % 2 == 1) else 0
-            frz_m8 = 0 if (cp % 2 == 1) else 1
+        if args.heat_on_min >= 0.0 and (not heaters_active) and elapsed_before_min >= args.heat_on_min:
+            c.set_heaters(True, [args.heat_pct] * 4)
+            heaters_active = True
+            print(f"  [HEAT-ON] CP {cp} (t={elapsed_before_min:.1f}m): Armed 4 heaters at {args.heat_pct}% duty!")
+        # Handle H02 explicit layer-isolation schedule if enabled
+        if args.h02_schedule:
+            if elapsed_before_min < 5.0:
+                frz_m3, frz_m8, tag_s = 1, 0, "M8-ONLY (cold)"
+            elif elapsed_before_min < 10.0:
+                frz_m3, frz_m8, tag_s = 0, 0, "M3+M8 (cold)"
+            elif elapsed_before_min < 15.0:
+                frz_m3, frz_m8, tag_s = 0, 1, "M3-ONLY (M8 held @10m, 50% HEAT)"
+            elif elapsed_before_min < 25.0:
+                frz_m3, frz_m8, tag_s = 0, 0, "M3+M8 (50% HEAT)"
+            elif elapsed_before_min < 30.0:
+                if abs(elapsed_before_min - 25.0) < 0.05:
+                    saved_m3 = [row[:] for row in m3_start_snapshot]
+                    saved_m8 = [row[:] for row in m8_start_snapshot]
+                    print("  [H02 @ 25.0m] Reset BOTH M(3) & M(8) -> start weights | M(3) ON, M(8) FROZEN!")
+                frz_m3, frz_m8, tag_s = 0, 1, "M3-ONLY from start (50% HEAT)"
+            elif elapsed_before_min < 35.0:
+                if abs(elapsed_before_min - 30.0) < 0.05:
+                    saved_m3 = [row[:] for row in m3_start_snapshot]
+                    saved_m8 = [row[:] for row in m8_start_snapshot]
+                    print("  [H02 @ 30.0m] Reset BOTH M(3) & M(8) -> start weights | M(3) FROZEN, M(8) ON!")
+                frz_m3, frz_m8, tag_s = 1, 0, "M8-ONLY from start (50% HEAT)"
+            else:
+                if abs(elapsed_before_min - 35.0) < 0.05:
+                    saved_m3 = [row[:] for row in m3_start_snapshot]
+                    saved_m8 = [row[:] for row in m8_start_snapshot]
+                    print("  [H02 @ 35.0m] Reset BOTH M(3) & M(8) -> start weights | BOTH FROZEN!")
+                frz_m3, frz_m8, tag_s = 1, 1, "BOTH-FROZEN (50% HEAT)"
+            if cp > 1 or (resume_data and resume_data.get("checkpoints")):
+                load_weights_exact(c, saved_m3, saved_m8)
+                time.sleep(0.05)
             send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, frz_m3, frz_m8))
-            print(f"  [ALT-FREEZE] CP {cp}: {'M(3) FROZEN, training M(8)' if frz_m3 else 'M(8) FROZEN, training M(3)'}")
+            print(f"  [H02] CP {cp} (t={elapsed_before_min:.1f}m): {tag_s}")
         else:
-            if args.m3_unlock_min > 0.0 and abs(elapsed_before_min - args.m3_unlock_min) < (args.checkpoint_sec / 120.0):
-                print(f"  [M3-UNLOCK] CP {cp} (t={elapsed_before_min:.1f}m): Unlocking M(3) — training BOTH M(3) + M(8)!")
-            send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 0, 0))
+            # Handle timed BOTH M(3)+M(8) reset-to-start-and-freeze (e.g. 25-30m sanity check)
+            if args.both_reset_freeze_min > 0.0 and elapsed_before_min >= args.both_reset_freeze_min:
+                if not both_reset_active:
+                    saved_m3 = [row[:] for row in m3_start_snapshot]
+                    saved_m8 = [row[:] for row in m8_start_snapshot]
+                    both_reset_active = True
+                    m3_reset_active = False
+                    print(f"  [BOTH-RESET-FREEZE] CP {cp} (t={elapsed_before_min:.1f}m): Reset BOTH M(3) & M(8) -> start weights (BOTH FROZEN)")
+            # Handle timed M(3) reset-to-start -> restore-and-unlock ablation (e.g. 20-25m reset, 25-30m restore)
+            elif args.m3_reset_min > 0.0 and args.m3_restore_min > args.m3_reset_min:
+                if (not m3_reset_active) and elapsed_before_min >= args.m3_reset_min and elapsed_before_min < args.m3_restore_min:
+                    m3_saved_before_reset = [row[:] for row in saved_m3]
+                    saved_m3 = [row[:] for row in m3_start_snapshot]
+                    m3_reset_active = True
+                    print(f"  [M3-RESET-START] CP {cp} (t={elapsed_before_min:.1f}m): Saved M(3) & reset M(3) -> start weights (FROZEN until {args.m3_restore_min:.1f}m)")
+                elif m3_reset_active and elapsed_before_min >= args.m3_restore_min:
+                    if m3_saved_before_reset is not None:
+                        saved_m3 = [row[:] for row in m3_saved_before_reset]
+                    m3_reset_active = False
+                    print(f"  [M3-RESTORE-ON] CP {cp} (t={elapsed_before_min:.1f}m): Restored saved M(3) weights & unlocked M(3)!")
+
+            # Restore exact weights from previous checkpoint (NO RESET!)
+            if cp > 1 or (resume_data and resume_data.get("checkpoints")) or m3_reset_active or both_reset_active:
+                load_weights_exact(c, saved_m3, saved_m8)
+                time.sleep(0.05)
+
+            if both_reset_active:
+                send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 1))
+                print(f"  [BOTH-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): BOTH M(3) & M(8) at start weights (FROZEN)")
+            elif m3_reset_active:
+                send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
+                print(f"  [M3-RESET-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): M(3) at start weights (FROZEN), M(8) active")
+            elif args.m3_unlock_min > 0.0 and elapsed_before_min < args.m3_unlock_min:
+                send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
+                print(f"  [M8-ONLY] CP {cp} (t={elapsed_before_min:.1f}m < {args.m3_unlock_min:.1f}m): M(3) FROZEN, training ONLY M(8)")
+            elif args.alt_freeze:
+                frz_m3 = 1 if (cp % 2 == 1) else 0
+                frz_m8 = 0 if (cp % 2 == 1) else 1
+                send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, frz_m3, frz_m8))
+                print(f"  [ALT-FREEZE] CP {cp}: {'M(3) FROZEN, training M(8)' if frz_m3 else 'M(8) FROZEN, training M(3)'}")
+            else:
+                if args.m3_unlock_min > 0.0 and abs(elapsed_before_min - args.m3_unlock_min) < (args.checkpoint_sec / 120.0):
+                    print(f"  [M3-UNLOCK] CP {cp} (t={elapsed_before_min:.1f}m): Unlocking M(3) — training BOTH M(3) + M(8)!")
+                send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 0, 0))
 
         t0 = time.time()
         last_telem = None
