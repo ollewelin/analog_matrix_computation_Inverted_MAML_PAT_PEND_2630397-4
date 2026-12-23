@@ -96,6 +96,14 @@ After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Ro
 
 ![H04 vs R50 and R51 Aligned Thermal Comparison](FPGA_code/docs/figures/fig_h04_vs_r50_r51_heat_overlay.png)
 
+- **`R54` (`H06`, 15 min, 55,616 T120 vectors — Restored 2-Layer `M(3)+M(8)` Exact 1:1 Repeat vs. `R52`/`R53` 1-Layer):**
+  - Removed the 1 kΩ 1-layer bypass resistors, reinstalled `Sigmoid(10)` jumpers, and reflashed original 2-layer T120 firmware (`t120_master_BACKUP_2LAYER_WORKING_20261223`), running the exact same `0–5m` cold / `5–10m` 30% heat / `10–15m` frozen schedule with both `M(3)+M(8)` active (`0–10m`).
+  - **`0–5 min` (Cold, 2-Layer `M(3)+M(8)` ON):** **`+1.786 b`** (`CP 1 = +1.997 b`) vs. `+1.347 b` `OFF` (vs. `+1.456–1.554 b` in 1-layer `R52`/`R53`).
+  - **`5–10 min` (`30%` Heat, 2-Layer `M(3)+M(8)` ON):** **`+1.789 b`** (`CP 10 = +1.929 b`, `RMSE = 15.0 LSB`, `12.8 LSB` at `CP 10`; `BEST-10` `+2.153 b`) vs. `+0.978 b` `OFF` — **cutting RMSE nearly in half** compared to 1-layer `R52`/`R53` (`25.5–26.1 LSB`) on the exact same `0–15 min` schedule, before collapsing to `+0.554 b` (`= OFF`) when frozen at `10–15 min`.
+  - **Report (with 1:1 Comparison Plot, Weight Matrices & Section 3 Matrix Spot-Checks):** [R54_H06_2LAYER_RESTORED_VS_1LAYER_R52_R53_REPORT.pdf](FPGA_code/docs/R54_H06_2LAYER_RESTORED_VS_1LAYER_R52_R53_REPORT.pdf)
+
+![Exact 1:1 Comparison R54 2-Layer vs R52 and R53 1-Layer](FPGA_code/docs/figures/fig_h06_2layer_vs_h04_h05_1layer_15m.png)
+
 #### 🔓 2026-12-22 — Causal 2-Layer Unlock Test (`R48` / `R38`): `M(8)` Only (`0–5 min`) vs. `M(3) + M(8)` (`5–22 min`)
 To test whether **Layer 1 (`M(3)`)** genuinely contributes nonlinear 2-layer compensation on top of **Layer 2 (`M(8)`)** when correcting the physical ~2× row-gain mismatch in `M(33)` Column 0 (`[0,0]` & `[1,0]` = `RU1C001UNTCL` vs. Rows 2–3 = `DOX3134A`), we froze `M(3)` for the first 5.0 minutes (`M(8)` only) and unlocked `M(3)` at `t = 5.0 min` (`--m3-unlock-min 5.0`, `checkpoint-sec 60`):
 
