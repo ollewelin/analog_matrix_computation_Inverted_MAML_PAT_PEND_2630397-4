@@ -85,9 +85,14 @@ After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Ro
 - **`R52` (`H04`, 15 min, 34,160 T120 vectors — Temporary 1-Layer `M(3)` Direct Bypass vs. 2-Layer `R50` / `R51`):**
   - Physically disconnected `M(8) → Sigmoid(10)` and patched `M(3) → Sigmoid(4) → ADC(45)` via six 1 kΩ resistors directly into `SUM(35) → ADC(49)` with temporary 1-layer FHP firmware (`6/6` solder continuity OK, `4/4` gradient descent OK).
   - **`0–5 min` (Cold, 1-Layer `M(3)` ON):** `+1.456 b` vs. `+1.225 b` `OFF` (`+0.231 b` lift).
-  - **`5–10 min` (`30%` Heat, 1-Layer `M(3)` ON):** **`+1.252 b`** (`RMSE = 26.1 LSB`) vs. `+0.800 b` `OFF` (`+0.451 b` / `+2.7 dB` lift; `CP 8` peak `+0.735 b` lift), before collapsing to `+0.212 b` (`= OFF`, `50.7 → 52.0 LSB`) when `M(3)` was reset to `0` and frozen at `10–15 min`.
-  - **2-Layer Advantage (`R50` / `R51` vs. `H04`):** Under aligned thermal stress (`t_heat = 0..10 min`), 2-layer `M(3)+M(8)` achieved **`~+0.6 b` higher ENOB** (`+1.86–1.95 b` vs. `+1.25 b`) and **`~2×` lower RMSE** (`11–14 LSB` vs. `26.1 LSB`).
+  - **`5–10 min` (`30%` Heat, 1-Layer `M(3)` ON):** **`+1.252 b`** (`RMSE = 26.1 LSB`, `M(3)` adapted smoothly to `[-20..+18 LSB]`) vs. `+0.800 b` `OFF` (`+0.451 b` / `+2.7 dB` lift; `CP 8` peak `+0.735 b` lift), before collapsing to `+0.212 b` (`= OFF`, `50.7 → 52.0 LSB`) when `M(3)` was reset to `0` and frozen at `10–15 min`.
+  - **Key Conclusion (1-Layer vs. 2-Layer Comparison):** **2-layer nonlinear compensation (`M(3) → Sigmoid(4) → M(8) → Sigmoid(10)`) is decisively superior to 1-layer (`M(3)` direct)** — even when only one layer at a time is trained while the other is held frozen (`R50` / `R51`), the 2-layer nonlinear composition achieves **`~+0.6 b` higher ENOB** (`+1.86–1.95 b` vs. `+1.25 b`) and **`~2×` lower RMSE** (`11–14 LSB` vs. `26.1 LSB`) under thermal stress.
+  - **Special 1-Layer Archive Package (Firmware + Report + Figures):** [Release_20261223_Card1_2x6_1Layer_M3_Direct_Ablation_R52](FPGA_code/releases/Release_20261223_Card1_2x6_1Layer_M3_Direct_Ablation_R52/)
   - **Report (with Fig 1 Bypass Overlay, Bench Photo, Aligned Heat Plot & Matrix Spot-Checks):** [R52_H04_1LAYER_M3_DIRECT_VS_R50_REPORT.pdf](FPGA_code/docs/R52_H04_1LAYER_M3_DIRECT_VS_R50_REPORT.pdf)
+
+![H04 1-Layer Hardware Bypass Schematic Overlay](FPGA_code/docs/figures/fig_h04_fig1_1layer_bypass_overlay.png)
+
+![H04 1-Layer M3 Phases and Weight Trajectories](FPGA_code/docs/figures/fig_h04_1layer_m3_phases.png)
 
 ![H04 vs R50 and R51 Aligned Thermal Comparison](FPGA_code/docs/figures/fig_h04_vs_r50_r51_heat_overlay.png)
 
