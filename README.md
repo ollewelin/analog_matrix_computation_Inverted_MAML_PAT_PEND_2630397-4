@@ -68,7 +68,9 @@ After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Ro
   - **`10–15 min` (`M(3)` ONLY while `M(8)` held frozen at `t = 10m` weights):** `COMP OFF` dropped `+1.834 → +0.084 b`, while **`M(3)` alone adapted (`35 → 45 LSB`) and held `ON = +1.955 b`** (`+1.673 b` / `+10.1 dB` lift, `T120 = +1.897 b`).
   - **`25–30 min` (`M(3)` ONLY from start with `M(8) = 0`):** `ON = -0.703 b` (`= OFF`), proving Eq. 4 (`dx8 = W_m8 · σ2' · err49 = 0` when `M(8) = 0`).
   - **`30–35 min` (`M(8)` ONLY from start with `M(3) = diag 20`):** Recovered in 1 minute to `+1.628 b`, peaking at **`+2.343 b`** (`+3.147 b` / `+18.95 dB` lift, `RMSE = 11.0 LSB`, `corr = 0.983`).
-  - **Report:** [R50_H02_2X6_LAYER_ISOLATION_HEAT50_REPORT.pdf](FPGA_code/docs/R50_H02_2X6_LAYER_ISOLATION_HEAT50_REPORT.pdf)
+  - **Report (with Section 4 Real-Silicon Matrix Spot-Checks):** [R50_H02_2X6_LAYER_ISOLATION_HEAT50_REPORT.pdf](FPGA_code/docs/R50_H02_2X6_LAYER_ISOLATION_HEAT50_REPORT.pdf)
+
+![R50 H02 Three Key Scientific Findings](FPGA_code/docs/figures/fig_h02_three_key_findings.png)
 
 #### 🔓 2026-12-22 — Causal 2-Layer Unlock Test (`R48` / `R38`): `M(8)` Only (`0–5 min`) vs. `M(3) + M(8)` (`5–22 min`)
 To test whether **Layer 1 (`M(3)`)** genuinely contributes nonlinear 2-layer compensation on top of **Layer 2 (`M(8)`)** when correcting the physical ~2× row-gain mismatch in `M(33)` Column 0 (`[0,0]` & `[1,0]` = `RU1C001UNTCL` vs. Rows 2–3 = `DOX3134A`), we froze `M(3)` for the first 5.0 minutes (`M(8)` only) and unlocked `M(3)` at `t = 5.0 min` (`--m3-unlock-min 5.0`, `checkpoint-sec 60`):
