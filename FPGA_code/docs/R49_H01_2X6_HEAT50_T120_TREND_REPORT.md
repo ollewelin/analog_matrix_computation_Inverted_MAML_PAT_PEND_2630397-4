@@ -95,3 +95,90 @@ R6: [ +11,  -3, +17,   0, -45, -45]
   --frz-vecs 60 --off-vecs 40 --checkpoint-sec 60 --checkpoints 40 \
   --out-json FPGA_code/logs/allday_1stage_k1/H01_40m_2x6_T120Trend_Heat50pctAt10m_lr0p04_mom0p6_L2_0_Step3.json
 ```
+
+<div class="pb"></div>
+
+## 4. Appendix: Real Silicon Matrix Calculations (`spot_checks_1in100` End-of-Phase Samples)
+
+To verify that the reported ENOB and RMSE correspond to real analog matrix-vector multiplications on Card 1, each sample below is taken directly from the `1/100` T120 telemetry stream (`spot_checks_1in100`) near the end of each test phase. Every column shows the exact integer dot product `x·W`, the calibrated digital truth `z_ac = α·(x·W)` (`z_target − β`), the measured physical silicon output `y_ac = ADC(49) − β`, and the signed residual `Error = y_ac − z_ac`.
+
+```text
+2x6 Target Matrix W_m33 (Col 0 = RU1C001UNTCL, Col 1..5 = DOX3134A):
+  Row 0: [ +20,  -12,  +16,  -10,  +18,  -14]
+  Row 1: [ -12,  +20,  -10,  +16,  -14,  +18]
+  alpha = [0.1214, 0.0688, 0.0488, 0.1335, 0.1015, 0.1003]   |   beta = [-307, -328, -342, -367, -337, -330] LSB
+```
+
+<div class="spot-card">
+<div class="spot-hdr">Phase 1 (<code>t &approx; 4.3 min</code>, <code>epoch 54600</code>) &mdash; M(8) only, Heaters OFF | Input <code>x_in = [+23, -32, 0, 0, 0, 0]</code></div>
+<table class="spot-tbl">
+<thead><tr><th>Calculation Step</th><th>Col 0 (RU1C)</th><th>Col 1 (DOX)</th><th>Col 2 (DOX)</th><th>Col 3 (DOX)</th><th>Col 4 (DOX)</th><th>Col 5 (DOX)</th></tr></thead>
+<tbody>
+<tr><td><code>x &middot; W_m33</code> (raw dot)</td><td>+844</td><td>-916</td><td>+688</td><td>-742</td><td>+862</td><td>-898</td></tr>
+<tr><td>Digital Truth AC (<code>z_target &minus; &beta;</code>)</td><td>+102</td><td>-64</td><td>+34</td><td>-100</td><td>+87</td><td>-91</td></tr>
+<tr><td>Silicon Output AC (<code>ADC49 &minus; &beta;</code>)</td><td><b>+125</b></td><td><b>-74</b></td><td><b>+35</b></td><td><b>-124</b></td><td><b>+83</b></td><td><b>-89</b></td></tr>
+<tr><td>Error (<code>Silicon &minus; Truth</code>, LSB)</td><td class="err-ok">+23</td><td class="err-ok">-10</td><td class="err-ok">+1</td><td class="err-ok">-24</td><td class="err-ok">-4</td><td class="err-ok">+2</td></tr>
+</tbody>
+</table>
+<div class="spot-meta"><b>1-Vector:</b> <code>sig_RMS = 83.2 LSB</code>, <code>RMSE = 14.3 LSB</code>, <b>1-Vec ENOB = <code>+2.54 b</code></b> &nbsp;|&nbsp; <b>100-Vec Rolling Window:</b> <code>sig_RMS = 58.0 LSB</code>, <code>RMSE = 14.1 LSB</code>, <b>Window ENOB = <code>+2.04 b</code></b></div>
+</div>
+
+<div class="spot-card">
+<div class="spot-hdr">Phase 2 (<code>t &approx; 9.7 min</code>, <code>epoch 57000</code>) &mdash; M(3)+M(8), Heaters OFF | Input <code>x_in = [-7, +26, 0, 0, 0, 0]</code></div>
+<table class="spot-tbl">
+<thead><tr><th>Calculation Step</th><th>Col 0 (RU1C)</th><th>Col 1 (DOX)</th><th>Col 2 (DOX)</th><th>Col 3 (DOX)</th><th>Col 4 (DOX)</th><th>Col 5 (DOX)</th></tr></thead>
+<tbody>
+<tr><td><code>x &middot; W_m33</code> (raw dot)</td><td>-452</td><td>+604</td><td>-372</td><td>+486</td><td>-490</td><td>+566</td></tr>
+<tr><td>Digital Truth AC (<code>z_target &minus; &beta;</code>)</td><td>-56</td><td>+42</td><td>-19</td><td>+65</td><td>-51</td><td>+57</td></tr>
+<tr><td>Silicon Output AC (<code>ADC49 &minus; &beta;</code>)</td><td><b>-42</b></td><td><b>+31</b></td><td><b>-13</b></td><td><b>+45</b></td><td><b>-29</b></td><td><b>+61</b></td></tr>
+<tr><td>Error (<code>Silicon &minus; Truth</code>, LSB)</td><td class="err-ok">+14</td><td class="err-ok">-11</td><td class="err-ok">+6</td><td class="err-ok">-20</td><td class="err-ok">+22</td><td class="err-ok">+4</td></tr>
+</tbody>
+</table>
+<div class="spot-meta"><b>1-Vector:</b> <code>sig_RMS = 50.6 LSB</code>, <code>RMSE = 14.5 LSB</code>, <b>1-Vec ENOB = <code>+1.81 b</code></b> &nbsp;|&nbsp; <b>100-Vec Rolling Window:</b> <code>sig_RMS = 51.5 LSB</code>, <code>RMSE = 11.8 LSB</code>, <b>Window ENOB = <code>+2.13 b</code></b></div>
+</div>
+
+<div class="spot-card">
+<div class="spot-hdr">Phase 3 (<code>t &approx; 19.9 min</code>, <code>epoch 61500</code>) &mdash; M(3)+M(8), 50% HEAT | Input <code>x_in = [-29, +18, 0, 0, 0, 0]</code></div>
+<table class="spot-tbl">
+<thead><tr><th>Calculation Step</th><th>Col 0 (RU1C)</th><th>Col 1 (DOX)</th><th>Col 2 (DOX)</th><th>Col 3 (DOX)</th><th>Col 4 (DOX)</th><th>Col 5 (DOX)</th></tr></thead>
+<tbody>
+<tr><td><code>x &middot; W_m33</code> (raw dot)</td><td>-796</td><td>+708</td><td>-644</td><td>+578</td><td>-774</td><td>+730</td></tr>
+<tr><td>Digital Truth AC (<code>z_target &minus; &beta;</code>)</td><td>-98</td><td>+49</td><td>-32</td><td>+77</td><td>-80</td><td>+73</td></tr>
+<tr><td>Silicon Output AC (<code>ADC49 &minus; &beta;</code>)</td><td><b>-86</b></td><td><b>+55</b></td><td><b>-43</b></td><td><b>+83</b></td><td><b>-76</b></td><td><b>+70</b></td></tr>
+<tr><td>Error (<code>Silicon &minus; Truth</code>, LSB)</td><td class="err-ok">+12</td><td class="err-ok">+6</td><td class="err-ok">-11</td><td class="err-ok">+6</td><td class="err-ok">+4</td><td class="err-ok">-3</td></tr>
+</tbody>
+</table>
+<div class="spot-meta"><b>1-Vector:</b> <code>sig_RMS = 71.5 LSB</code>, <code>RMSE = 7.8 LSB</code>, <b>1-Vec ENOB = <code>+3.20 b</code></b> &nbsp;|&nbsp; <b>100-Vec Rolling Window:</b> <code>sig_RMS = 49.3 LSB</code>, <code>RMSE = 10.9 LSB</code>, <b>Window ENOB = <code>+2.18 b</code></b></div>
+</div>
+
+<div class="pb"></div>
+
+### 4.1 R49 (H01) Real Silicon Matrix Calculations (Continued)
+
+<div class="spot-card">
+<div class="spot-hdr">Phase 4 (<code>t &approx; 34.6 min</code>, <code>epoch 68000</code>) &mdash; M(8) only (M3 reset), 50% HEAT | Input <code>x_in = [-29, +36, 0, 0, 0, 0]</code></div>
+<table class="spot-tbl">
+<thead><tr><th>Calculation Step</th><th>Col 0 (RU1C)</th><th>Col 1 (DOX)</th><th>Col 2 (DOX)</th><th>Col 3 (DOX)</th><th>Col 4 (DOX)</th><th>Col 5 (DOX)</th></tr></thead>
+<tbody>
+<tr><td><code>x &middot; W_m33</code> (raw dot)</td><td>-1012</td><td>+1068</td><td>-824</td><td>+866</td><td>-1026</td><td>+1054</td></tr>
+<tr><td>Digital Truth AC (<code>z_target &minus; &beta;</code>)</td><td>-124</td><td>+74</td><td>-41</td><td>+116</td><td>-105</td><td>+106</td></tr>
+<tr><td>Silicon Output AC (<code>ADC49 &minus; &beta;</code>)</td><td><b>-132</b></td><td><b>+57</b></td><td><b>-30</b></td><td><b>+95</b></td><td><b>-91</b></td><td><b>+93</b></td></tr>
+<tr><td>Error (<code>Silicon &minus; Truth</code>, LSB)</td><td class="err-ok">-8</td><td class="err-ok">-17</td><td class="err-ok">+11</td><td class="err-ok">-21</td><td class="err-ok">+14</td><td class="err-ok">-13</td></tr>
+</tbody>
+</table>
+<div class="spot-meta"><b>1-Vector:</b> <code>sig_RMS = 98.5 LSB</code>, <code>RMSE = 14.6 LSB</code>, <b>1-Vec ENOB = <code>+2.75 b</code></b> &nbsp;|&nbsp; <b>100-Vec Rolling Window:</b> <code>sig_RMS = 53.3 LSB</code>, <code>RMSE = 11.6 LSB</code>, <b>Window ENOB = <code>+2.20 b</code></b></div>
+</div>
+
+<div class="spot-card">
+<div class="spot-hdr">Phase 5 (<code>t &approx; 40.0 min</code>, <code>epoch 70400</code>) &mdash; BOTH frozen at start, 50% HEAT | Input <code>x_in = [-31, +20, 0, 0, 0, 0]</code></div>
+<table class="spot-tbl">
+<thead><tr><th>Calculation Step</th><th>Col 0 (RU1C)</th><th>Col 1 (DOX)</th><th>Col 2 (DOX)</th><th>Col 3 (DOX)</th><th>Col 4 (DOX)</th><th>Col 5 (DOX)</th></tr></thead>
+<tbody>
+<tr><td><code>x &middot; W_m33</code> (raw dot)</td><td>-860</td><td>+772</td><td>-696</td><td>+630</td><td>-838</td><td>+794</td></tr>
+<tr><td>Digital Truth AC (<code>z_target &minus; &beta;</code>)</td><td>-105</td><td>+53</td><td>-35</td><td>+84</td><td>-86</td><td>+80</td></tr>
+<tr><td>Silicon Output AC (<code>ADC49 &minus; &beta;</code>)</td><td><b>+48</b></td><td><b>+116</b></td><td><b>+52</b></td><td><b>+191</b></td><td><b>-84</b></td><td><b>+50</b></td></tr>
+<tr><td>Error (<code>Silicon &minus; Truth</code>, LSB)</td><td class="err-bad">+153</td><td class="err-bad">+63</td><td class="err-bad">+87</td><td class="err-bad">+107</td><td class="err-ok">+2</td><td class="err-ok">-30</td></tr>
+</tbody>
+</table>
+<div class="spot-meta"><b>1-Vector:</b> <code>sig_RMS = 77.4 LSB</code>, <code>RMSE = 88.8 LSB</code>, <b>1-Vec ENOB = <code>-0.20 b</code></b> &nbsp;|&nbsp; <b>100-Vec Rolling Window:</b> <code>sig_RMS = 43.2 LSB</code>, <code>RMSE = 97.0 LSB</code>, <b>Window ENOB = <code>-1.17 b</code></b></div>
+</div>
