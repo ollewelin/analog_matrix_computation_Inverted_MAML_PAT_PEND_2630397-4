@@ -82,6 +82,15 @@ After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Ro
 
 ![R51 H03 7-Phase Causal Layer-Isolation Under 30% Heat](FPGA_code/docs/figures/fig_h03_2x6_layer_iso_phases.png)
 
+- **`R52` (`H04`, 15 min, 34,160 T120 vectors — Temporary 1-Layer `M(3)` Direct Bypass vs. 2-Layer `R50` / `R51`):**
+  - Physically disconnected `M(8) → Sigmoid(10)` and patched `M(3) → Sigmoid(4) → ADC(45)` via six 1 kΩ resistors directly into `SUM(35) → ADC(49)` with temporary 1-layer FHP firmware (`6/6` solder continuity OK, `4/4` gradient descent OK).
+  - **`0–5 min` (Cold, 1-Layer `M(3)` ON):** `+1.456 b` vs. `+1.225 b` `OFF` (`+0.231 b` lift).
+  - **`5–10 min` (`30%` Heat, 1-Layer `M(3)` ON):** **`+1.252 b`** (`RMSE = 26.1 LSB`) vs. `+0.800 b` `OFF` (`+0.451 b` / `+2.7 dB` lift; `CP 8` peak `+0.735 b` lift), before collapsing to `+0.212 b` (`= OFF`, `50.7 → 52.0 LSB`) when `M(3)` was reset to `0` and frozen at `10–15 min`.
+  - **2-Layer Advantage (`R50` / `R51` vs. `H04`):** Under aligned thermal stress (`t_heat = 0..10 min`), 2-layer `M(3)+M(8)` achieved **`~+0.6 b` higher ENOB** (`+1.86–1.95 b` vs. `+1.25 b`) and **`~2×` lower RMSE** (`11–14 LSB` vs. `26.1 LSB`).
+  - **Report (with Fig 1 Bypass Overlay, Bench Photo, Aligned Heat Plot & Matrix Spot-Checks):** [R52_H04_1LAYER_M3_DIRECT_VS_R50_REPORT.pdf](FPGA_code/docs/R52_H04_1LAYER_M3_DIRECT_VS_R50_REPORT.pdf)
+
+![H04 vs R50 and R51 Aligned Thermal Comparison](FPGA_code/docs/figures/fig_h04_vs_r50_r51_heat_overlay.png)
+
 #### 🔓 2026-12-22 — Causal 2-Layer Unlock Test (`R48` / `R38`): `M(8)` Only (`0–5 min`) vs. `M(3) + M(8)` (`5–22 min`)
 To test whether **Layer 1 (`M(3)`)** genuinely contributes nonlinear 2-layer compensation on top of **Layer 2 (`M(8)`)** when correcting the physical ~2× row-gain mismatch in `M(33)` Column 0 (`[0,0]` & `[1,0]` = `RU1C001UNTCL` vs. Rows 2–3 = `DOX3134A`), we froze `M(3)` for the first 5.0 minutes (`M(8)` only) and unlocked `M(3)` at `t = 5.0 min` (`--m3-unlock-min 5.0`, `checkpoint-sec 60`):
 
