@@ -38,6 +38,7 @@ Everything in this repository—hardware schematics, PCB layouts, commercial ASI
 * **Zenodo Open Research Publication (DOI):** [🔗 `10.5281/zenodo.24030796`](https://zenodo.org/records/24030796)
 * **OSHWLab Interactive CAD, Schematics & PCB:** [🔗 `Inverted_MAML_6x6` on OSHWLab](https://oshwlab.com/olle_welin/project_yvkekxrp)
 * **EasyEDA Pro Cloud Editor:** [🔗 Open Directly in EasyEDA Pro](https://pro.easyeda.com/editor#id=901f528fcedd48afb0c852fa55bc80b4)
+* **YouTube — AIMC: Analog Matrix Multiplication with Analog Neural Network & Injected FHP (`R55`):** [Watch on YouTube](https://www.youtube.com/watch?v=Y1P4kD4m_KM) · [📄 `R55` Report (PDF)](FPGA_code/docs/R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf)
 * **YouTube — Project Overview & Architecture Audio:** [Watch on YouTube](https://www.youtube.com/watch?v=LbWriQ0J6QY&t=72s)
 * **YouTube — Physical Silicon Hardware Bringup & Testing:** [Watch on YouTube](https://www.youtube.com/watch?v=x45Lw4IA8cg)
 
@@ -108,7 +109,7 @@ After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Ro
   - Calibrated cold (`COMP OFF = +1.740 b`, `RMSE = 13.6 LSB`), then armed `30%` heat at `t = 0.0 min`.
   - **`PH1` (`0–5 min`, `M(3)+M(8)` FROZEN at start):** Both `ON` (`+0.951 b`, `RMSE = 24.1 LSB`) and `OFF` (`+0.991 b`) collapsed together down to `+0.523 b` (`RMSE = 31.3 LSB`) at `t = 5.0 min`.
   - **`PH2` (`5–10 min`, `M(3)+M(8)` Training ON):** Within 1 minute `ON` jumped to `+1.569 b` (`RMSE = 14.1 LSB`), peaking at **`+2.076 b` (`RMSE = 12.8 LSB`, `corr = 0.969`, `+1.602 b` / `+9.65 dB` lift)** at `CP 7`, and averaging **`+1.716 b`** vs. `OFF = +0.454 b` (`+1.262 b` / `+7.60 dB` lift).
-  - **Report (with Weight Transitions & Matrix Spot-Checks):** [R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf](FPGA_code/docs/R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf)
+  - **Report (with Weight Transitions & Matrix Spot-Checks):** [R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf](FPGA_code/docs/R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf) · **YouTube Video (`R55`):** [Watch on YouTube](https://www.youtube.com/watch?v=Y1P4kD4m_KM)
 
 ![R55 2x6 30% Heat PH1 Frozen to PH2 Training ON](FPGA_code/docs/figures/fig_r55_2x6_heat30_ph1_ph2.png)
 
