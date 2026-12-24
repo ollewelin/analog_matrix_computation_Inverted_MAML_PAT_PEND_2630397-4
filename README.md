@@ -104,6 +104,14 @@ After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Ro
 
 ![Exact 1:1 Comparison R54 2-Layer vs R52 and R53 1-Layer](FPGA_code/docs/figures/fig_h06_2layer_vs_h04_h05_1layer_15m.png)
 
+- **`R55` (`10 min`, 55,152 T120 vectors — `2×6` 2-Layer Thermal Recovery From `t = 0` @ `30%` Heat):**
+  - Calibrated cold (`COMP OFF = +1.740 b`, `RMSE = 13.6 LSB`), then armed `30%` heat at `t = 0.0 min`.
+  - **`PH1` (`0–5 min`, `M(3)+M(8)` FROZEN at start):** Both `ON` (`+0.951 b`, `RMSE = 24.1 LSB`) and `OFF` (`+0.991 b`) collapsed together down to `+0.523 b` (`RMSE = 31.3 LSB`) at `t = 5.0 min`.
+  - **`PH2` (`5–10 min`, `M(3)+M(8)` Training ON):** Within 1 minute `ON` jumped to `+1.569 b` (`RMSE = 14.1 LSB`), peaking at **`+2.076 b` (`RMSE = 12.8 LSB`, `corr = 0.969`, `+1.602 b` / `+9.65 dB` lift)** at `CP 7`, and averaging **`+1.716 b`** vs. `OFF = +0.454 b` (`+1.262 b` / `+7.60 dB` lift).
+  - **Report (with Weight Transitions & Matrix Spot-Checks):** [R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf](FPGA_code/docs/R55_2X6_HEAT30AT0M_0TO5MFROZEN_5TO10MTRAINON_REPORT.pdf)
+
+![R55 2x6 30% Heat PH1 Frozen to PH2 Training ON](FPGA_code/docs/figures/fig_r55_2x6_heat30_ph1_ph2.png)
+
 #### 🔓 2026-12-22 — Causal 2-Layer Unlock Test (`R48` / `R38`): `M(8)` Only (`0–5 min`) vs. `M(3) + M(8)` (`5–22 min`)
 To test whether **Layer 1 (`M(3)`)** genuinely contributes nonlinear 2-layer compensation on top of **Layer 2 (`M(8)`)** when correcting the physical ~2× row-gain mismatch in `M(33)` Column 0 (`[0,0]` & `[1,0]` = `RU1C001UNTCL` vs. Rows 2–3 = `DOX3134A`), we froze `M(3)` for the first 5.0 minutes (`M(8)` only) and unlocked `M(3)` at `t = 5.0 min` (`--m3-unlock-min 5.0`, `checkpoint-sec 60`):
 

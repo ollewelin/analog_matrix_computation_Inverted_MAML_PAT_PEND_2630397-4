@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--m3-reset-min", type=float, default=0.0, help="If >0, at this minute save M(3) and reset M(3) back to start weights (frozen)")
     ap.add_argument("--m3-restore-min", type=float, default=0.0, help="If >0, at this minute restore saved M(3) weights and unlock M(3) again")
     ap.add_argument("--both-reset-freeze-min", type=float, default=0.0, help="If >0, at this minute reset BOTH M(3) and M(8) to start weights and freeze both")
+    ap.add_argument("--both-freeze-until-min", type=float, default=0.0, help="If >0, freeze BOTH M(3) and M(8) at start weights until this minute, then unlock both")
     ap.add_argument("--continue-trend", type=int, default=0, help="0=reset T120 on-chip trend RAM at start, 1=keep & accumulate onto previous runs in T120 RAM")
     ap.add_argument("--trend-bins", type=int, default=120, help="Number of T120 on-chip trend bins across the run (1..120)")
     ap.add_argument("--heat-on-min", type=float, default=-1.0, help="If >=0, turn ON heaters at this minute")
@@ -504,6 +505,9 @@ def main():
             elif m3_reset_active:
                 send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
                 print(f"  [M3-RESET-FROZEN] CP {cp} (t={elapsed_before_min:.1f}m): M(3) at start weights (FROZEN), M(8) active")
+            elif args.both_freeze_until_min > 0.0 and elapsed_before_min < args.both_freeze_until_min:
+                send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 1))
+                print(f"  [BOTH-FROZEN-START] CP {cp} (t={elapsed_before_min:.1f}m < {args.both_freeze_until_min:.1f}m): BOTH M(3) & M(8) FROZEN at start weights")
             elif args.m3_unlock_min > 0.0 and elapsed_before_min < args.m3_unlock_min:
                 send_binary_reliable(c, 0x1E, struct.pack("<BBB", 17, 1, 0))
                 print(f"  [M8-ONLY] CP {cp} (t={elapsed_before_min:.1f}m < {args.m3_unlock_min:.1f}m): M(3) FROZEN, training ONLY M(8)")
