@@ -256,13 +256,15 @@ def main():
 
 ## 2. System Architecture & Injected Forward Hadamard Propagation (FHP)
 
-In Inverted MAML, the primary compute matrix **`M(33)`** is shadowed by a **2-layer autonomous analog neural compensation network** (`M(3) → Sigmoid(4) → M(8) → Sigmoid(10)`) summing into **`SUM(35) → ADC(49)`** (**Patent Fig. 1**). Instead of digital backpropagation, orthogonal Walsh–Hadamard carrier probes (`±V_PTU`) are injected directly onto the wordlines (**Patent Fig. 8 & Fig. 9**), enabling pure-forward local gradient measurement across both layers.
+In Inverted MAML, the primary compute matrix **`M(33)`** is shadowed by a **2-layer autonomous analog neural compensation network** (`M(3) → Sigmoid(4) → M(8) → Sigmoid(10)`) summing into **`SUM(35) → ADC(49)`** (**Patent Fig. 1 & Fig. 11**). Instead of digital backpropagation, orthogonal Walsh–Hadamard carrier probes (`±V_PTU`) are injected directly onto the wordlines (**Patent Fig. 8**), while analog weights are refreshed onto 2T1C `C_W` capacitors (**Patent Fig. 10**), enabling pure-forward local gradient measurement across both layers.
 
 | Patent Fig. 1 — Inverted MAML 2-Layer Architecture | Patent Fig. 8 — FHP Carrier Injection Circuit |
 | :---: | :---: |
 | ![Patent Fig 1 Architecture](figures/fig_patent_fig1_architecture.jpg) | ![Patent Fig 8 FHP Circuit](figures/fig_patent_fig8_fhp_circuit.jpg) |
 
-![Patent Fig 9 Matrix Cell & Hadamard Timing](../../YouTube/bilder/Fig_9.png)
+| Patent Fig. 10 — 2T1C Weight Charging Matrix | Patent Fig. 11 — 2-Layer FHP Signal Graph |
+| :---: | :---: |
+| ![Patent Fig 10 2T1C Matrix](../../YouTube/bilder/04_Patent_Fig10_2T1C_Weight_Charging_Matrix.png) | ![Patent Fig 11 Signal Graph](../../YouTube/bilder/20_Patent_Fig11_Graph_Representation_Bug_i_vs_j.png) |
 
 <div class="pb"></div>
 
@@ -322,7 +324,7 @@ M(8) [7x6] @ CP {last_cp['cp']} (t={last_cp['t_min']:.0f}m):
   th code {{ background: #334155; color: #ffffff; }}
   td {{ border: 1px solid #cbd5e1; padding: 3.5px 6px; text-align: center; }}
   tr:nth-child(even) td {{ background: #f8fafc; }}
-  img {{ max-width: 100%; max-height: 360px; object-fit: contain; display: block; margin: 5px auto; border-radius: 4px; border: 1px solid #cbd5e1; }}
+  img {{ max-width: 100%; max-height: 295px; object-fit: contain; display: block; margin: 4px auto; border-radius: 4px; border: 1px solid #cbd5e1; }}
   .callout {{ background: #f0f9ff; border-left: 4px solid #0284c7; padding: 6px 9px; margin: 7px 0; border-radius: 0 4px 4px 0; font-size: 8.8pt; }}
   .pb {{ page-break-before: always; }}
 </style>
