@@ -97,18 +97,19 @@ def main():
         ax.set_xlabel("Time (min)"); ax.set_ylabel("Mean TRUE ENOB (bits)")
         ax.set_xlim(0, total_min_axis); ax.grid(alpha=0.25); ax.legend(loc="best", fontsize=7.8)
 
-        # 2. Top-Right: 2D Color-Coded Waterfall Heatmap
+        # 2. Top-Right: 2D Color-Coded Waterfall Heatmap (x-axis in actual Time min)
         ax = axs[0, 1]
         ax.clear(); ax.set_facecolor("#0f172a")
-        extent = [0.5, len(cps) + 0.5, -0.5, len(strata_ms) - 0.5]
+        dt_cp = float(t_cp[1] - t_cp[0]) if len(t_cp) > 1 else float(t_cp[0])
+        extent = [max(0.0, float(t_cp[0]) - dt_cp), float(t_cp[-1]), -0.5, len(strata_ms) - 0.5]
         im = ax.imshow(Z, aspect="auto", origin="lower", cmap="RdYlGn", vmin=-1.5, vmax=2.0, extent=extent)
         cax.clear()
         cb = fig.colorbar(im, cax=cax)
         cb.set_label("ENOB (bits)", fontsize=8.5)
         ax.set_yticks(range(len(strata_ms)))
         ax.set_yticklabels([f"{m:.3f}" for m in strata_ms], fontsize=7.5)
-        for xv in [v + 0.5 for v in d.get("vlines_min", [5, 10, 15])]:
-            ax.axvline(xv, color="white", ls="--", lw=1.1, alpha=0.8)
+        for xv in d.get("vlines_min", [5, 10, 15]):
+            ax.axvline(xv, color="white", ls="--", lw=1.1, alpha=0.85)
         ax.set_title("2D Waterfall: TRUE ENOB (Stratum ms vs. Time min)", fontsize=10, color="#e2e8f0")
         ax.set_xlabel("Time (min)"); ax.set_ylabel("Snapshot Delay (ms)")
 
