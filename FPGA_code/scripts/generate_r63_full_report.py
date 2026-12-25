@@ -294,7 +294,7 @@ With all 6 `ADC(45)` channels operational, **all 6 columns (`Col 0..5`) of `M(3)
 
 ![{tag} Matrix 3 6-Column White Weight Trajectories](figures/{fig_m3_name})
 
-- **Honest Engineering Note:** `~1.0–1.7 b` ENOB is still poor in absolute terms (beaten by a digital ternary `{{-1, 0, +1}}` `1.58 b` system); the key insight is verifying **2-layer Injected FHP in-situ learning** across a 2D temporal decay surface on real silicon.
+- **Honest Engineering Note & Next Hardware Step:** `~1.1–1.7 b` ENOB is still poor in absolute terms (beaten by a digital ternary `{{-1, 0, +1}}` `1.58 b` system); the key insight is verifying **2-layer Injected FHP in-situ learning** across a 2D temporal decay surface on real silicon. **Next Step — Transistor Replacement:** After the current temporal sweep series, the next major hardware milestone is **replacing the 252 MOSFETs** (upgrading from `DOX3134A` to matched `RU1C001UNTCL` transistors across all three matrices) and adding **individual per-column anti-clamp analog DC-offset DACs** to eliminate coarse offset saturation and lift absolute ENOB.
 
 ```text
 M(3) [6x6] @ CP {last_cp['cp']} (t={last_cp['t_min']:.0f}m, ALL 6 COLS ACTIVE):
