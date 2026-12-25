@@ -5,6 +5,8 @@
 **Calibration (Heaters OFF):** ONE start-up 64-vector calibration (`alpha = [0.1222, 0.0640, 0.0491, 0.1242, 0.0970, 0.0892]`, `beta = [-268, -306, -313, -336, -319, -323]`, `t = 3.5 ms`, `TRIM_REF = 136`, `DAC_2 = -35 ± 40`). `CP 0 OFF = +1.740 b` (`RMSE = 13.6 LSB`).  
 **Hyperparameters:** `K = 16`, `fhp_avg = 1`, `LR = 0.04`, `Mom = 0.6`, `L2 = 0`, `m3_shift = 4`, `w_clamp = 45`, `--m3-diag-init 20`, `100` T120 trend bins (`56,256` vectors).
 
+> **Hardware Erratum (discovered & fixed 2026-12-25):** Following the earlier 1-layer `M(3)` bypass restoration (`H06`), **4 of 6 `100 Ω` series resistors on `ADC(45)` (`Col 0, 2, 4, 5`) were open-circuit** during `R55` (and `R54`, `R56–R61`). Thus `ADC(45)[0, 2, 4, 5]` were flat at `-340 .. -346 LSB` and **only `M(3)` `Col 1` and `Col 3` trained** (visible in `M(3) @ PH2` below), while `M(8) → ADC(49)` operated 6/6 normally. All 4 resistors were replaced and verified `6/6` live on `2026-12-25`.
+
 ---
 
 ## 1. Executive Summary & Phase Results (`PH1` Frozen → `PH2` Training ON)

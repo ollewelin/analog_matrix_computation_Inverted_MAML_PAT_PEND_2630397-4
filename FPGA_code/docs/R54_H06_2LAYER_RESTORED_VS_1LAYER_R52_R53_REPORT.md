@@ -5,6 +5,8 @@
 **Matrix & Calibration:** `2×6` (`M(33)[0,0]` & `[1,0]` = `RU1C001UNTCL`), ONE start-up 64-vector calibration (`alpha = [0.1282, 0.0690, 0.0483, 0.1330, 0.0997, 0.0923]`, `beta = [-240, -301, -306, -336, -319, -329]`, `t = 3.5 ms`, `TRIM_REF = 136`, `DAC_2 = -35 ± 40`).  
 **Hyperparameters:** `K = 16`, `fhp_avg = 1`, `LR = 0.04`, `Mom = 0.6`, `L2 = 0`, `w_clamp = 45`, `--m3-diag-init 20`, `83,792` T120 vectors.
 
+> **Hardware Erratum (discovered & fixed 2026-12-25):** During the restoration from the 1-layer bypass (`H04`/`H05`), **4 of 6 `100 Ω` series resistors on `ADC(45)` (`Col 0, 2, 4, 5`) became open-circuit**. Consequently, in `R54` (`H06`) through `R61`, `ADC(45)[0, 2, 4, 5]` were pinned flat at `-340 .. -346 LSB` and **only `M(3)` `Col 1` and `Col 3` received feedback** (noticeable in the `CP 10` matrix below), while `M(8) → ADC(49)` remained 6/6 operational. All 4 resistors were replaced and verified `6/6` live on `2026-12-25`.
+
 ---
 
 ## 1. Exact 1:1 Comparison: Restored 2-Layer (`R54`/`H06`) vs. 1-Layer (`R52`/`H04` & `R53`/`H05`)
