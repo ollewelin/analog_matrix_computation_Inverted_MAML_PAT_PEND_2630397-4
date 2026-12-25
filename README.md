@@ -55,6 +55,15 @@ Working with analog computing is an act of balancing physics and precision. Very
 
 ### Project Status & Development Timeline
 
+#### 🌊 2026-12-25 — 2D ENOB Surface Optimization Across 10 Temporal Strata (`R60`, `3.30–3.70 ms`, True Accumulated Batch)
+Using TRUE on-chip multi-strata gradient accumulation inside T120 (`K = 16 × 10 strata = 160` refresh pulses per ONE weight update, `Mom = 0.90`, `LR = 0.04`, `L2 = 0`, `w_clamp = 45`, **Heaters OFF**, single start-up cal at `3500 µs`), the 2-layer analog network (`M(3) → Sigmoid(4) → M(8) → Sigmoid(10)`) **eliminated catastrophic forgetting and flattened the entire `3.30–3.70 ms` capacitor-decay window**:
+- **10-Strata Mean:** `OFF (CP 1..5) = +1.004 b` (`23.3 LSB`) → **`ON Late (CP 26..30) = +1.298 b`** (`19.4 LSB`, **`+0.294 b` lift**; peak `CP 29 = +1.389 b`, `RMSE = 18.3 LSB`, `corr = 0.964`; tightest full window `CP 20 = [+1.11, +2.00] b` with **10/10 strata > `+1.11 b`**).
+- **7/10 Strata Lifted (outer decay edges gained `+0.51..+0.76 b`):** `3.300 ms` `+0.317 → +0.886 b` (`+0.569 b`), `3.344 ms` `+0.558 → +1.320 b` (`+0.762 b`), `3.700 ms` `+0.379 → +0.891 b` (`+0.512 b`).
+- **Clamping & Internal Clock Hypothesis (`CP 30`):** Only **`5/36`** `M(3)` weights and **`4/42`** `M(8)` weights touched `±45 LSB` (**NOT globally bottomed out**; `M(8)` R6 stayed `[0,0,0,0,0,0]`). Because Layer 1 receives fixed staircase temporal reference-clock inputs (`M(3)` Rows 6–7) feeding `Sigmoid(4)` into `M(8)[0..5]`, the 2-layer network may be sensing elapsed decay time *t* internally to optimize the **2D ENOB surface** across all 10 strata simultaneously (to be confirmed with a `w_clamp = 65` & `M(3)` R6/R7 ablation).
+- **Report:** [R60_TRUE_BATCH_10STRATA_3P3TO3P7MS_2D_ENOB_REPORT.pdf](FPGA_code/docs/R60_TRUE_BATCH_10STRATA_3P3TO3P7MS_2D_ENOB_REPORT.pdf)
+
+![R60 10-Strata 2D ENOB Waterfall](FPGA_code/docs/figures/fig_r60_10strata_2d_waterfall.png)
+
 #### 🔥 2026-12-23 — `2×6` Matrix 50% & 30% Thermal Stress & Causal Layer-Isolation (`R49` / `H01`, `R50` / `H02`, `R51` / `H03`)
 After confirming that `2×6` mode (`row5_pedestal_en = 3`, Rows 0–1 active, Rows 2–3 held at `X_cross = -35`, Rows 4–5 at `DAC_2 = -120`, and `M(33)[0,0]`/`[1,0]` `RU1C001UNTCL` calibrated `[+21, -6]`) raises baseline `COMP OFF` to `+1.75–2.00 b` (`Col 0 = +1.94–2.14 b`), we injected a **50% thermal disturbance at `t = 10.0 min`** (`--heat-on-min 10.0 --heat-pct 50`, single start-up calibration only, `L2 = 0`, `±3 LSB/batch` step guard, `--rand-init 0`, `120`-bin T120 on-chip fine trend):
 
